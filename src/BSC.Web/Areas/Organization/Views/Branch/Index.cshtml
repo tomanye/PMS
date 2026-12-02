@@ -1,0 +1,399 @@
+@using BSC.Domain.Organization
+@using BSC.Shared
+@model BSC.Web.Areas.Organization.Controllers.BranchWorkspaceVm
+@inject BSC.Web.Localization.IBscUiLocalizer L
+@{
+    ViewData["Title"] = "Branch & Multi-Location Management";
+    var jsonOpts = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+    var branchesJson = System.Text.Json.JsonSerializer.Serialize(Model.Branches, jsonOpts);
+    var operationalTypes = Enum.GetValues<BranchOperationalType>().Select(v => new { id = (int)v, name = v.ToString() }).ToList();
+    var branchStatuses = Enum.GetValues<BranchStatus>().Select(v => new { id = (int)v, name = v.ToString() }).ToList();
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">Branch &amp; Multi-Location Management</h1>
+        <p class="bsc-page-subtitle">Region → Zone → Branch geographic hierarchy with branch scorecard ownership, branch vs. functional manager separation, and league tables.</p>
+    </div>
+    <div class="bsc-toolbar-actions">
+        <a class="bsc-btn bsc-btn-secondary" href="@Url.Action("BulkTargets", "Branch", new { area = "Organization" })">Bulk Target Assignment</a>
+        <permission-guard require-permission="@BscPermissions.BranchesRead">
+            <a class="bsc-btn bsc-btn-primary" href="@Url.Action("Rankings", "Branch", new { area = "Organization" })">Branch League Table</a>
+        </permission-guard>
+    </div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <div>
+            <h2 style="margin:0;font-size:16px;">Branches (@Model.Branches.Count)</h2>
+            <div style="font-size:12px;color:#64748b;">Operational profile, GPS coordinates, opening date, and dual management assignments.</div>
+        </div>
+        <div style="display:flex;gap:8px;">
+            <permission-guard require-permission="@BscPermissions.BranchesCreate">
+                <button type="button" id="btnAddBranch" class="bsc-btn bsc-btn-primary">+ New Branch</button>
+            </permission-guard>
+            <button type="button" id="btnRefreshBranches" class="bsc-btn bsc-btn-secondary">Refresh</button>
+        </div>
+    </div>
+    <div id="branchesGrid" data-branches="@branchesJson"></div>
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;" class="bsc-two-col">
+    <div class="bsc-grid-card">
+        <div class="bsc-filter-bar">
+            <h2 style="margin:0;font-size:16px;">Regions (@Model.Regions.Count)</h2>
+            <permission-guard require-permission="@BscPermissions.BranchesCreate">
+                <button type="button" id="btnAddRegion" class="bsc-btn bsc-btn-dark">+ New Region</button>
+            </permission-guard>
+        </div>
+        <div id="regionsGrid" data-regions="@System.Text.Json.JsonSerializer.Serialize(Model.Regions, jsonOpts)"></div>
+    </div>
+    <div class="bsc-grid-card">
+        <div class="bsc-filter-bar">
+            <h2 style="margin:0;font-size:16px;">Zones (@Model.Zones.Count)</h2>
+            <permission-guard require-permission="@BscPermissions.BranchesCreate">
+                <button type="button" id="btnAddZone" class="bsc-btn bsc-btn-dark">+ New Zone</button>
+            </permission-guard>
+        </div>
+        <div id="zonesGrid" data-zones="@System.Text.Json.JsonSerializer.Serialize(Model.Zones, jsonOpts)"></div>
+    </div>
+</div>
+
+<div id="branchFormPopup"></div>
+<div id="regionFormPopup"></div>
+<div id="zoneFormPopup"></div>
+
+<style>
+    .bsc-two-col { grid-template-columns: 1fr 1fr; }
+    @@media (max-width: 900px) { .bsc-two-col { grid-template-columns: 1fr; } }
+</style>
+
+@section Scripts {
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script>
+        (function () {
+            const urls = {
+                list: '@Url.Action("ListJson", "Branch", new { area = "Organization" })',
+                get: '@Url.Action("GetJson", "Branch", new { area = "Organization" })',
+                create: '@Url.Action("CreateJson", "Branch", new { area = "Organization" })',
+                update: '@Url.Action("UpdateJson", "Branch", new { area = "Organization" })',
+                assignManagement: '@Url.Action("AssignManagementJson", "Branch", new { area = "Organization" })',
+                changeStatus: '@Url.Action("ChangeStatusJson", "Branch", new { area = "Organization" })',
+                archive: '@Url.Action("ArchiveJson", "Branch", new { area = "Organization" })',
+                restore: '@Url.Action("RestoreJson", "Branch", new { area = "Organization" })',
+                regions: '@Url.Action("RegionsJson", "Branch", new { area = "Organization" })',
+                createRegion: '@Url.Action("CreateRegionJson", "Branch", new { area = "Organization" })',
+                updateRegion: '@Url.Action("UpdateRegionJson", "Branch", new { area = "Organization" })',
+                archiveRegion: '@Url.Action("ArchiveRegionJson", "Branch", new { area = "Organization" })',
+                zones: '@Url.Action("ZonesJson", "Branch", new { area = "Organization" })',
+                createZone: '@Url.Action("CreateZoneJson", "Branch", new { area = "Organization" })',
+                updateZone: '@Url.Action("UpdateZoneJson", "Branch", new { area = "Organization" })'
+            };
+            const zones = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Zones.Select(z => new { id = z.Id, name = z.Name + " (" + z.Code + ")" }), jsonOpts));
+            const operationalTypes = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(operationalTypes, jsonOpts));
+            const branchStatuses = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(branchStatuses, jsonOpts));
+
+            const branchStore = new DevExpress.data.ArrayStore({ key: "id", data: JSON.parse(document.getElementById("branchesGrid").dataset.branches) });
+            const regionStore = new DevExpress.data.ArrayStore({ key: "id", data: JSON.parse(document.getElementById("regionsGrid").dataset.regions) });
+            const zoneStore = new DevExpress.data.ArrayStore({ key: "id", data: JSON.parse(document.getElementById("zonesGrid").dataset.zones) });
+
+            async function reloadBranches() {
+                const res = await window.bscCrud.request(urls.list, { method: "GET", showLoading: true });
+                if (!res.ok) { window.bscCrud.notifyError(res.error || "Failed to load branches."); return; }
+                $("#branchesGrid").dxDataGrid("instance").option("dataSource", Array.isArray(res.data) ? res.data : []);
+            }
+
+            function statusBadge(status) {
+                const map = { Active: "var(--ok,#16a34a)", Planned: "#64748b", TemporarilyClosed: "#d97706", PermanentlyClosed: "#dc2626" };
+                return `<span style="color:${map[status] || '#334155'};font-weight:600;">${status}</span>`;
+            }
+
+            $("#branchesGrid").dxDataGrid({
+                dataSource: branchStore,
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                searchPanel: { visible: true, width: 240, placeholder: "Search branch..." },
+                filterRow: { visible: true },
+                paging: { pageSize: 12 },
+                pager: { showPageSizeSelector: true, allowedPageSizes: [12, 25, 100], showInfo: true },
+                columns: [
+                    { dataField: "branchCode", caption: "Code", width: 110, sortOrder: "asc" },
+                    { dataField: "name", caption: "Branch" },
+                    { dataField: "zoneName", caption: "Zone" },
+                    { dataField: "regionName", caption: "Region" },
+                    { dataField: "city", caption: "City", width: 120 },
+                    { dataField: "operationalType", caption: "Type", width: 120, lookup: { dataSource: operationalTypes, valueExpr: "id", displayExpr: "name" } },
+                    { dataField: "status", caption: "Status", width: 110, lookup: { dataSource: branchStatuses, valueExpr: "id", displayExpr: "name" }, cellTemplate: (el, o) => el.append(statusBadge(o.text)) },
+                    { dataField: "branchManagerEmployeeId", caption: "Branch Mgr", width: 110 },
+                    { dataField: "functionalManagerEmployeeId", caption: "Func. Mgr", width: 110 },
+                    {
+                        caption: "Actions", width: 235, allowFiltering: false, allowSorting: false,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "Edit", variant: "edit", permission: "@BscPermissions.BranchesUpdate", onClick: () => openBranchForm(d.id) },
+                                { text: "Managers", variant: "view", permission: "@BscPermissions.BranchesUpdate", onClick: () => openManagersForm(d) },
+                                { text: "Archive", variant: "danger", permission: "@BscPermissions.BranchesDelete", onClick: () => archiveBranch(d) }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            $("#btnRefreshBranches").on("click", reloadBranches);
+
+            function formItems() {
+                return [
+                    { dataField: "branchCode", label: { text: "Branch Code" }, editorOptions: { maxLength: 24 }, isEditing: true },
+                    { dataField: "name", label: { text: "Branch Name" } },
+                    { dataField: "nameAm", label: { text: "Name (Amharic)" }, visible: false },
+                    { dataField: "zoneId", label: { text: "Zone" }, editorType: "dxSelectBox", editorOptions: { dataSource: zones, valueExpr: "id", displayExpr: "name", searchEnabled: true } },
+                    { dataField: "orgUnitId", label: { text: "Linked Org Unit Id (optional)" }, editorType: "dxNumberBox" },
+                    { dataField: "operationalType", label: { text: "Operational Type" }, editorType: "dxSelectBox", editorOptions: { dataSource: operationalTypes, valueExpr: "id", displayExpr: "name" } },
+                    { dataField: "city", label: { text: "City" } },
+                    { dataField: "physicalAddress", label: { text: "Physical Address" } },
+                    { itemType: "group", caption: "GPS Coordinates", colCount: 2, items: [
+                        { dataField: "latitude", editorType: "dxNumberBox", editorOptions: { min: -90, max: 90, step: 0.000001, showSpinButtons: false } },
+                        { dataField: "longitude", editorType: "dxNumberBox", editorOptions: { min: -180, max: 180, step: 0.000001, showSpinButtons: false } }
+                    ]},
+                    { dataField: "openingDate", label: { text: "Opening Date" }, editorType: "dxDateBox" },
+                    { dataField: "contactPhone", label: { text: "Contact Phone" } },
+                    { dataField: "contactEmail", label: { text: "Contact Email" } },
+                    { dataField: "notes", label: { text: "Notes" }, editorType: "dxTextArea", visible: false }
+                ];
+            }
+
+            let popupMode = "create";
+            let popupBranchId = null;
+
+            async function openBranchForm(id) {
+                popupMode = id ? "edit" : "create";
+                popupBranchId = id || null;
+                let formData = { branchCode: "", name: "", zoneId: null, orgUnitId: null, operationalType: 1, city: "", physicalAddress: "", latitude: null, longitude: null, openingDate: null, contactPhone: "", contactEmail: "" };
+                if (id) {
+                    const res = await window.bscCrud.request(urls.get + "?id=" + id, { method: "GET", showLoading: true });
+                    if (!res.ok) { window.bscCrud.notifyError(res.error || "Failed to load branch."); return; }
+                    formData = res.data;
+                }
+                const items = formItems().filter(i => popupMode === "create" || !i.isEditing);
+                const popup = $("#branchFormPopup").dxPopup({
+                    title: popupMode === "create" ? "Register Branch" : "Edit Branch",
+                    width: 620, height: "auto", showCloseButton: true, dragEnabled: false, visible: true,
+                    contentTemplate: function () {
+                        const form = $("<div>").dxForm({ formData: formData, colCount: 2, items: items });
+                        const btn = $("<div style='margin-top:12px;text-align:right;'>").dxButton({
+                            text: popupMode === "create" ? "Register Branch" : "Save Changes",
+                            type: "success",
+                            onClick: async function () {
+                                const f = form.dxForm("instance");
+                                if (!f.validate().isValid) return;
+                                const payload = f.option("formData");
+                                const url = popupMode === "create" ? urls.create : urls.update;
+                                const body = popupMode === "create" ? {
+                                    branchCode: payload.branchCode, name: payload.name, nameAm: payload.nameAm || null,
+                                    zoneId: payload.zoneId, orgUnitId: payload.orgUnitId || null,
+                                    operationalType: payload.operationalType, city: payload.city,
+                                    physicalAddress: payload.physicalAddress || null,
+                                    latitude: payload.latitude, longitude: payload.longitude,
+                                    openingDate: payload.openingDate, contactPhone: payload.contactPhone || null,
+                                    contactEmail: payload.contactEmail || null
+                                } : {
+                                    id: popupBranchId, name: payload.name, nameAm: payload.nameAm || null,
+                                    zoneId: payload.zoneId, orgUnitId: payload.orgUnitId || null,
+                                    operationalType: payload.operationalType, city: payload.city,
+                                    physicalAddress: payload.physicalAddress || null,
+                                    latitude: payload.latitude, longitude: payload.longitude,
+                                    openingDate: payload.openingDate, contactPhone: payload.contactPhone || null,
+                                    contactEmail: payload.contactEmail || null
+                                };
+                                const res = await window.bscCrud.request(url, { method: "POST", body: body, uiAction: popupMode === "create" ? "Create" : "Update", uiEntity: "Branch" });
+                                if (!res.ok) { window.bscCrud.notifyError(res.error || "Save failed."); return; }
+                                window.bscCrud.notifySuccess(res.message);
+                                $("#branchFormPopup").dxPopup("instance").hide();
+                                await reloadBranches();
+                            }
+                        });
+                        return $("<div>").append(form, btn);
+                    }
+                }).dxPopup("instance");
+                popup.show();
+            }
+
+            function openManagersForm(branch) {
+                const formData = { branchManagerEmployeeId: branch.branchManagerEmployeeId, functionalManagerEmployeeId: branch.functionalManagerEmployeeId };
+                const popup = $("#branchFormPopup").dxPopup({
+                    title: `Assign Managers — ${branch.name}`,
+                    width: 480, height: "auto", visible: true, dragEnabled: false,
+                    contentTemplate: function () {
+                        const form = $("<div>").dxForm({
+                            formData: formData, colCount: 1,
+                            items: [
+                                { dataField: "branchManagerEmployeeId", label: { text: "Branch Manager (operational)" }, editorOptions: { maxLength: 8, placeholder: "00000000" } },
+                                { dataField: "functionalManagerEmployeeId", label: { text: "Functional Manager (line of business)" }, editorOptions: { maxLength: 8, placeholder: "00000000" } },
+                                { template: "<div style='font-size:12px;color:#64748b;'>The Branch Manager owns branch scorecard performance; the Functional Manager owns line-of-business standards.</div>" }
+                            ]
+                        });
+                        const btn = $("<div style='margin-top:12px;text-align:right;'>").dxButton({
+                            text: "Assign", type: "success",
+                            onClick: async function () {
+                                const payload = form.dxForm("instance").option("formData");
+                                const res = await window.bscCrud.request(urls.assignManagement, {
+                                    method: "POST", uiAction: "Update", uiEntity: "Branch",
+                                    body: { id: branch.id, branchManagerEmployeeId: payload.branchManagerEmployeeId || null, functionalManagerEmployeeId: payload.functionalManagerEmployeeId || null }
+                                });
+                                if (!res.ok) { window.bscCrud.notifyError(res.error || "Assignment failed."); return; }
+                                window.bscCrud.notifySuccess(res.message);
+                                $("#branchFormPopup").dxPopup("instance").hide();
+                                await reloadBranches();
+                            }
+                        });
+                        return $("<div>").append(form, btn);
+                    }
+                }).dxPopup("instance");
+                popup.show();
+            }
+
+            async function archiveBranch(branch) {
+                const confirmed = await window.bscCrud.confirmAction(`Archive branch "${branch.name}"? Scorecard consolidation stops for archived branches.`);
+                if (!confirmed) return;
+                const res = await window.bscCrud.request(urls.archive + "?id=" + branch.id, { method: "POST", uiAction: "Archive", uiEntity: "Branch" });
+                if (!res.ok) { window.bscCrud.notifyError(res.error || "Archive failed."); return; }
+                window.bscCrud.notifySuccess(res.message);
+                await reloadBranches();
+            }
+
+            $("#btnAddBranch").on("click", () => openBranchForm(null));
+
+            // --- Regions grid -----------------------------------------------------
+            $("#regionsGrid").dxDataGrid({
+                dataSource: regionStore,
+                showBorders: true,
+                columnAutoWidth: true,
+                paging: { pageSize: 8 },
+                columns: [
+                    { dataField: "code", caption: "Code", width: 100 },
+                    { dataField: "name", caption: "Region" },
+                    { dataField: "coordinatorEmployeeId", caption: "Coordinator", width: 120 },
+                    {
+                        caption: "", width: 150, allowFiltering: false,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "Edit", variant: "edit", permission: "@BscPermissions.BranchesUpdate", onClick: () => openRegionForm(d) },
+                                { text: "Archive", variant: "danger", permission: "@BscPermissions.BranchesDelete", onClick: async () => {
+                                    const res = await window.bscCrud.request(urls.archiveRegion + "?id=" + d.id, { method: "POST", uiAction: "Archive", uiEntity: "BranchRegion" });
+                                    if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                    window.bscCrud.notifySuccess(res.message); location.reload();
+                                }}
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            function openRegionForm(region) {
+                const isEdit = !!region;
+                const formData = region ? { id: region.id, name: region.name, nameAm: region.nameAm, coordinatorEmployeeId: region.coordinatorEmployeeId, notes: region.notes }
+                    : { code: "", name: "", nameAm: "", coordinatorEmployeeId: "", notes: "" };
+                const popup = $("#regionFormPopup").dxPopup({
+                    title: isEdit ? "Edit Region" : "New Region", width: 460, height: "auto", visible: true, dragEnabled: false,
+                    contentTemplate: function () {
+                        const form = $("<div>").dxForm({
+                            formData: formData, colCount: 1,
+                            items: (isEdit ? [] : [{ dataField: "code", label: { text: "Region Code" }, editorOptions: { maxLength: 32 } }])
+                                .concat([
+                                    { dataField: "name", label: { text: "Region Name" } },
+                                    { dataField: "nameAm", label: { text: "Name (Amharic)" } },
+                                    { dataField: "coordinatorEmployeeId", label: { text: "Coordinator Employee ID" }, editorOptions: { maxLength: 8 } },
+                                    { dataField: "notes", label: { text: "Notes" }, editorType: "dxTextArea" }
+                                ])
+                        });
+                        const btn = $("<div style='margin-top:12px;text-align:right;'>").dxButton({
+                            text: isEdit ? "Save" : "Create", type: "success",
+                            onClick: async function () {
+                                const payload = form.dxForm("instance").option("formData");
+                                const res = await window.bscCrud.request(isEdit ? urls.updateRegion : urls.createRegion, {
+                                    method: "POST", uiAction: isEdit ? "Update" : "Create", uiEntity: "BranchRegion",
+                                    body: isEdit ? { id: payload.id, name: payload.name, nameAm: payload.nameAm || null, coordinatorEmployeeId: payload.coordinatorEmployeeId || null, notes: payload.notes || null }
+                                        : { code: payload.code, name: payload.name, nameAm: payload.nameAm || null, coordinatorEmployeeId: payload.coordinatorEmployeeId || null, notes: payload.notes || null }
+                                });
+                                if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                window.bscCrud.notifySuccess(res.message); $("#regionFormPopup").dxPopup("instance").hide(); location.reload();
+                            }
+                        });
+                        return $("<div>").append(form, btn);
+                    }
+                }).dxPopup("instance");
+                popup.show();
+            }
+            $("#btnAddRegion").on("click", () => openRegionForm(null));
+
+            // --- Zones grid ---------------------------------------------------------
+            $("#zonesGrid").dxDataGrid({
+                dataSource: zoneStore,
+                showBorders: true,
+                columnAutoWidth: true,
+                paging: { pageSize: 8 },
+                columns: [
+                    { dataField: "code", caption: "Code", width: 100 },
+                    { dataField: "name", caption: "Zone" },
+                    { dataField: "regionName", caption: "Region" },
+                    { dataField: "zoneManagerEmployeeId", caption: "Zone Mgr", width: 110 },
+                    {
+                        caption: "", width: 150, allowFiltering: false,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "Edit", variant: "edit", permission: "@BscPermissions.BranchesUpdate", onClick: () => openZoneForm(d) }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            function openZoneForm(zone) {
+                const isEdit = !!zone;
+                const formData = zone ? { id: zone.id, name: zone.name, nameAm: zone.nameAm, zoneManagerEmployeeId: zone.zoneManagerEmployeeId }
+                    : { regionId: null, code: "", name: "", nameAm: "", zoneManagerEmployeeId: "" };
+                const popup = $("#zoneFormPopup").dxPopup({
+                    title: isEdit ? "Edit Zone" : "New Zone", width: 460, height: "auto", visible: true, dragEnabled: false,
+                    contentTemplate: function () {
+                        const form = $("<div>").dxForm({
+                            formData: formData, colCount: 1,
+                            items: (isEdit ? [] : [
+                                { dataField: "regionId", label: { text: "Region" }, editorType: "dxSelectBox", editorOptions: { dataSource: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Regions.Select(r => new { id = r.Id, name = r.Name }), jsonOpts)), valueExpr: "id", displayExpr: "name", searchEnabled: true } },
+                                { dataField: "code", label: { text: "Zone Code" }, editorOptions: { maxLength: 32 } }
+                            ]).concat([
+                                { dataField: "name", label: { text: "Zone Name" } },
+                                { dataField: "nameAm", label: { text: "Name (Amharic)" } },
+                                { dataField: "zoneManagerEmployeeId", label: { text: "Zone Manager Employee ID" }, editorOptions: { maxLength: 8 } }
+                            ])
+                        });
+                        const btn = $("<div style='margin-top:12px;text-align:right;'>").dxButton({
+                            text: isEdit ? "Save" : "Create", type: "success",
+                            onClick: async function () {
+                                const payload = form.dxForm("instance").option("formData");
+                                const res = await window.bscCrud.request(isEdit ? urls.updateZone : urls.createZone, {
+                                    method: "POST", uiAction: isEdit ? "Update" : "Create", uiEntity: "BranchZone",
+                                    body: isEdit ? { id: payload.id, name: payload.name, nameAm: payload.nameAm || null, zoneManagerEmployeeId: payload.zoneManagerEmployeeId || null }
+                                        : { regionId: payload.regionId, code: payload.code, name: payload.name, nameAm: payload.nameAm || null, zoneManagerEmployeeId: payload.zoneManagerEmployeeId || null }
+                                });
+                                if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                window.bscCrud.notifySuccess(res.message); $("#zoneFormPopup").dxPopup("instance").hide(); location.reload();
+                            }
+                        });
+                        return $("<div>").append(form, btn);
+                    }
+                }).dxPopup("instance");
+                popup.show();
+            }
+            $("#btnAddZone").on("click", () => openZoneForm(null));
+        })();
+    </script>
+}

@@ -1,0 +1,191 @@
+@using BSC.Shared
+@using BSC.Domain.Governance
+@model (IReadOnlyList<BSC.Domain.Governance.NotificationPreference> Preferences, IReadOnlyList<BSC.Domain.Governance.NotificationTemplate> Templates)
+@inject BSC.Web.Localization.IBscUiLocalizer L
+@{
+    ViewData["Title"] = "Notifications & Engagement";
+    var jsonOpts = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+    var prefsJson = System.Text.Json.JsonSerializer.Serialize(Model.Preferences.Select(p => new
+    {
+        category = p.Category, inApp = p.InAppEnabled, email = p.EmailEnabled, sms = p.SmsEnabled,
+        digest = p.DigestFrequency.ToString()
+    }), jsonOpts);
+    var templatesJson = System.Text.Json.JsonSerializer.Serialize(Model.Templates.Select(t => new
+    {
+        id = t.Id, key = t.TemplateKey, language = t.Language, channel = t.Channel.ToString(),
+        subject = t.Subject, body = t.Body, isActive = t.IsActive
+    }), jsonOpts);
+    var categories = new[] { "Approvals", "KpiReminder", "KpiTracking", "PIP", "Feedback360", "ScheduledReport", "Discussion", "CheckIns", "Recognition", "General" };
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">Notifications &amp; Engagement</h1>
+        <p class="bsc-page-subtitle">Per-category channel preferences (In-App / Email / SMS with digest frequency), bilingual notification templates, and discussion threads with @@mentions.</p>
+    </div>
+</div>
+
+<div class="bsc-grid-card">
+    <h2 style="margin:0 0 8px;font-size:16px;">My Notification Preferences</h2>
+    <p style="margin:0 0 12px;color:#64748b;font-size:12px;">Missing categories default to In-App only. Email requires the SMTP configuration; SMS requires the gateway configuration.</p>
+    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:14px;" id="prefCards">
+        @foreach (var category in categories)
+        {
+            var pref = Model.Preferences.FirstOrDefault(p => p.Category == category);
+            <div class="pref-card" style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;" data-category="@category">
+                <strong style="font-size:13px;">@category</strong>
+                <div style="display:flex;gap:14px;margin-top:8px;font-size:12px;align-items:center;flex-wrap:wrap;">
+                    <label><input type="checkbox" class="pref-inapp" checked="@(pref?.InAppEnabled ?? true)" /> In-App</label>
+                    <label><input type="checkbox" class="pref-email" checked="@(pref?.EmailEnabled ?? false)" /> Email</label>
+                    <label><input type="checkbox" class="pref-sms" checked="@(pref?.SmsEnabled ?? false)" /> SMS</label>
+                    <select class="pref-digest" style="padding:4px;border:1px solid #cbd5e1;border-radius:6px;">
+                        @foreach (var d in Enum.GetValues<NotificationDigestFrequency>())
+                        {
+                            <option value="@((int)d)" selected="@(pref?.DigestFrequency == d)">@d</option>
+                        }
+                    </select>
+                    <permission-guard require-permission="@BscPermissions.NotificationPrefsUpdate">
+                        <button type="button" class="bsc-btn bsc-btn-dark pref-save" data-category="@category" style="padding:4px 10px;font-size:12px;">Save</button>
+                    </permission-guard>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+<permission-guard require-permission="@BscPermissions.NotificationTemplatesManage">
+    <div class="bsc-grid-card">
+        <div class="bsc-filter-bar">
+            <h2 style="margin:0;font-size:16px;">Notification Templates (@Model.Templates.Count)</h2>
+            <button type="button" id="btnAddTemplate" class="bsc-btn bsc-btn-dark">+ New Template</button>
+        </div>
+        <div id="templatesGrid"></div>
+    </div>
+</permission-guard>
+
+<div class="bsc-grid-card">
+    <h2 style="margin:0 0 8px;font-size:16px;">Discussion Threads</h2>
+    <p style="margin:0 0 10px;color:#64748b;font-size:12px;">One thread per business subject. Comments support @@00001234 or @@name.surname mentions — mentioned colleagues are notified in-app and by their preferred channels.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;">
+        <label style="font-size:12px;display:flex;flex-direction:column;gap:4px;">Subject Type
+            <select id="threadSubjectType" style="padding:6px;border:1px solid #cbd5e1;border-radius:8px;">
+                <option value="StrategicObjective">StrategicObjective</option>
+                <option value="KpiDefinition">KpiDefinition</option>
+                <option value="KpiPerformanceRecord">KpiPerformanceRecord</option>
+                <option value="KpiInitiative">KpiInitiative</option>
+                <option value="PerformanceEvaluation">PerformanceEvaluation</option>
+                <option value="PipPlan">PipPlan</option>
+            </select>
+        </label>
+        <label style="font-size:12px;display:flex;flex-direction:column;gap:4px;">Subject Id
+            <input id="threadSubjectId" type="number" min="1" style="padding:6px;border:1px solid #cbd5e1;border-radius:8px;width:110px;" />
+        </label>
+        <button type="button" id="btnOpenThread" class="bsc-btn bsc-btn-primary">Open / Start Thread</button>
+    </div>
+    <div id="threadPanel" style="margin-top:14px;"></div>
+</div>
+
+@section Scripts {
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script>
+        (function () {
+            const urls = {
+                savePref: '@Url.Action("SavePreferenceJson", "Engagement", new { area = "Communications" })',
+                templates: '@Url.Action("TemplatesJson", "Engagement", new { area = "Communications" })',
+                saveTemplate: '@Url.Action("SaveTemplateJson", "Engagement", new { area = "Communications" })',
+                threadFor: '@Url.Action("ThreadForSubjectJson", "Engagement", new { area = "Communications" })',
+                thread: '@Url.Action("ThreadJson", "Engagement", new { area = "Communications" })',
+                startThread: '@Url.Action("StartThreadJson", "Engagement", new { area = "Communications" })',
+                comment: '@Url.Action("CommentJson", "Engagement", new { area = "Communications" })'
+            };
+
+            document.querySelectorAll(".pref-save").forEach(btn => btn.addEventListener("click", async function () {
+                const card = btn.closest(".pref-card");
+                const body = {
+                    category: card.dataset.category,
+                    inAppEnabled: card.querySelector(".pref-inapp").checked,
+                    emailEnabled: card.querySelector(".pref-email").checked,
+                    smsEnabled: card.querySelector(".pref-sms").checked,
+                    digestFrequency: parseInt(card.querySelector(".pref-digest").value, 10)
+                };
+                const res = await window.bscCrud.request(urls.savePref, { method: "POST", uiAction: "Update", uiEntity: "NotificationPreference", body: body });
+                if (!res.ok) { window.bscCrud.notifyError(res.error || "Save failed."); return; }
+                window.bscCrud.notifySuccess("Preference saved for " + body.category + ".");
+            }));
+
+            const templates = @Html.Raw(templatesJson);
+            $("#templatesGrid").dxDataGrid({
+                dataSource: templates,
+                showBorders: true, rowAlternationEnabled: true, columnAutoWidth: true, paging: { pageSize: 8 },
+                columns: [
+                    { dataField: "key", caption: "Key" },
+                    { dataField: "language", caption: "Lang", width: 60 },
+                    { dataField: "channel", caption: "Channel", width: 80 },
+                    { dataField: "subject", caption: "Subject" },
+                    { dataField: "isActive", caption: "Active", width: 70, cellTemplate: (el, o) => el.append(o.value ? "✔" : "—") },
+                    { dataField: "body", caption: "Body (placeholders {{Name}})", visible: false }
+                ]
+            }).dxDataGrid("instance");
+
+            $("#btnAddTemplate").on("click", async function () {
+                const key = prompt("Template key (e.g. ApprovalDue):", "");
+                if (!key) return;
+                const language = prompt("Language (en/am):", "en") || "en";
+                const subject = prompt("Subject line (supports {{Placeholder}}):", "");
+                const body = prompt("Body (supports {{Placeholder}}):", "");
+                if (!subject || !body) return;
+                const res = await window.bscCrud.request(urls.saveTemplate, {
+                    method: "POST", uiAction: "Create", uiEntity: "NotificationTemplate",
+                    body: { templateKey: key, language: language, channel: 1, subject: subject, body: body, isActive: true }
+                });
+                if (!res.ok) { window.bscCrud.notifyError(res.error || "Save failed."); return; }
+                window.bscCrud.notifySuccess(res.message);
+                location.reload();
+            });
+
+            // Discussion threads
+            $("#btnOpenThread").on("click", async function () {
+                const subjectType = $("#threadSubjectType").val();
+                const subjectEntityId = parseInt($("#threadSubjectId").val(), 10);
+                if (!subjectEntityId) { window.bscCrud.notifyError("Enter a subject record id."); return; }
+                const findRes = await window.bscCrud.request(`${urls.threadFor}?subjectType=${subjectType}&subjectEntityId=${subjectEntityId}`, { method: "GET", showLoading: true });
+                let threadId = findRes.ok && findRes.data && findRes.data.exists ? findRes.data.id : null;
+                if (!threadId) {
+                    const startRes = await window.bscCrud.request(urls.startThread, { method: "POST", uiAction: "Create", uiEntity: "DiscussionThread", body: { subjectType: subjectType, subjectEntityId: subjectEntityId, orgUnitId: null, title: null } });
+                    if (!startRes.ok) { window.bscCrud.notifyError(startRes.error || "Could not start thread."); return; }
+                    threadId = startRes.id;
+                }
+                await renderThread(threadId);
+            });
+
+            async function renderThread(threadId) {
+                const res = await window.bscCrud.request(`${urls.thread}?threadId=${threadId}`, { method: "GET", showLoading: true });
+                if (!res.ok) { window.bscCrud.notifyError(res.error || "Thread not found."); return; }
+                const thread = res.data;
+                const panel = $("#threadPanel");
+                panel.html("");
+                panel.append(`<h3 style="font-size:14px;margin:0 0 6px;">${window.bscCrud.escapeHtml(thread.title || thread.subjectType + " #" + thread.subjectEntityId)} ${thread.isLocked ? "🔒" : ""}</h3>`);
+                (thread.comments || []).forEach(c => {
+                    panel.append(`<div style="border-bottom:1px solid #f1f5f9;padding:8px 0;font-size:12px;"><strong>${window.bscCrud.escapeHtml(c.author)}</strong> · ${new Date(c.createdAtUtc).toLocaleString()}${c.editedAtUtc ? ' (edited)' : ''}<br/>${window.bscCrud.escapeHtml(c.body)}</div>`);
+                });
+                if (!(thread.comments || []).length) panel.append("<p style='color:#64748b;font-size:12px;'>No comments yet — start the discussion.</p>");
+                if (!thread.isLocked) {
+                    const area = $("<textarea rows='2' style='width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;margin-top:8px;' placeholder='Write a comment — use @@00001234 to mention a colleague...'>");
+                    const btn = $("<div style='margin-top:8px;'>").append($("<button class='bsc-btn bsc-btn-primary' style='padding:6px 14px;font-size:12px;'>Post Comment</button>").on("click", async function () {
+                        const body = area.val().trim();
+                        if (!body) return;
+                        const res2 = await window.bscCrud.request(urls.comment, { method: "POST", uiAction: "Create", uiEntity: "DiscussionComment", body: { threadId: threadId, body: body } });
+                        if (!res2.ok) { window.bscCrud.notifyError(res2.error || "Comment failed."); return; }
+                        window.bscCrud.notifySuccess(res2.message);
+                        await renderThread(threadId);
+                    }));
+                    panel.append(area, btn);
+                }
+            }
+        })();
+    </script>
+}

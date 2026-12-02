@@ -1,0 +1,79 @@
+@model BSC.Web.Areas.ContinuousReview.Controllers.EpdmsIndexVm
+@{
+    ViewData["Title"] = "EPDMS Continuous Check-Ins";
+    var orgUnits = ViewBag.OrgUnits as IReadOnlyList<BSC.Domain.Organization.OrgUnit> ?? [];
+}
+<div class="card">
+    <h1 style="margin:0 0 8px;font-size:20px;">EPDMS Continuous Performance Check-Ins</h1>
+    <form asp-action="RecordCheckIn" method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:12px;">
+        @Html.AntiForgeryToken()
+        <input type="text" name="EmployeeId" placeholder="Employee ID (e.g. 00001004)" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <select name="OrgUnitId" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+            @foreach (var u in orgUnits)
+            {
+                <option value="@u.Id">@u.Code — @u.Name</option>
+            }
+        </select>
+        <input type="text" name="CostCenter" placeholder="Cost Center" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <select name="Cadence" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+            @foreach (var c in Enum.GetValues<BSC.Domain.ContinuousReview.EpdmsCadence>())
+            {
+                <option value="@c">@c</option>
+            }
+        </select>
+        <input type="number" name="CalendarYear" value="@DateTime.UtcNow.Year" min="2020" max="2100" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="number" name="CalendarMonth" value="@DateTime.UtcNow.Month" min="1" max="12" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="DeliverableTitle" placeholder="Deliverable Title" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;grid-column:span 2;" />
+        <input type="number" step="0.01" name="PlannedValue" placeholder="Planned Value" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="number" step="0.01" name="ActualValue" placeholder="Actual Value" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="CoachingNotes" placeholder="Coaching Notes" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;grid-column:span 2;" />
+        <button type="submit" style="padding:8px 14px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Record Check-In</button>
+    </form>
+</div>
+
+<div class="card">
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+            <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                <th style="padding:8px;">Employee</th>
+                <th>Cadence</th>
+                <th>Period</th>
+                <th>Deliverable</th>
+                <th>Planned</th>
+                <th>Actual</th>
+                <th>Achievement</th>
+                <th>Coaching Notes</th>
+                <th>Signed</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var r in Model.Records)
+            {
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:8px;"><strong>@r.EmployeeId</strong></td>
+                    <td>@r.Cadence</td>
+                    <td>@r.CalendarYear-M@r.CalendarMonth (Q@r.FiscalQuarter)</td>
+                    <td>@r.DeliverableTitle</td>
+                    <td>@r.PlannedValue.ToString("N2")</td>
+                    <td>@r.ActualValue.ToString("N2")</td>
+                    <td><span class="badge @(r.IsLowPerformed ? "badge-off" : "badge-ok")">@r.AchievementPercent.ToString("F1")%</span></td>
+                    <td>@(string.IsNullOrWhiteSpace(r.CoachingNotes) ? "—" : r.CoachingNotes)</td>
+                    <td>
+                        @if (r.SignedByEmployee)
+                        {
+                            <span class="badge badge-ok">Signed</span>
+                        }
+                        else
+                        {
+                            <form asp-action="SignCheckIn" method="post" style="display:inline;">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="recordId" value="@r.Id" />
+                                <button type="submit" style="padding:4px 8px;background:#0f172a;color:#fff;border:none;border-radius:4px;cursor:pointer;">Sign</button>
+                            </form>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>

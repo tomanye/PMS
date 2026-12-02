@@ -1,0 +1,66 @@
+@model IReadOnlyList<BSC.Web.Areas.Delegation.Controllers.DelegationItemVm>
+@{
+    ViewData["Title"] = "Acting Delegations";
+}
+<div class="card">
+    <h1 style="margin:0 0 8px;font-size:20px;">Acting Delegation Windows</h1>
+    <form asp-action="Assign" method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:12px;">
+        @Html.AntiForgeryToken()
+        <input type="text" name="PrincipalEmployeeId" placeholder="Principal ID (e.g. 00001002)" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="DelegateEmployeeId" placeholder="Delegate ID (e.g. 00001005)" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="RoleName" placeholder="Delegated Role" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="CostCenter" placeholder="Cost Center" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="datetime-local" name="StartUtc" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="datetime-local" name="EndUtc" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="Reason" placeholder="Delegation Reason (optional)" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;grid-column:span 2;" />
+        <button type="submit" style="padding:8px 14px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Grant Delegation</button>
+    </form>
+</div>
+<div class="card">
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+            <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                <th style="padding:8px;">Principal</th>
+                <th>Delegate</th>
+                <th>Role</th>
+                <th>Cost Center</th>
+                <th>Window (UTC)</th>
+                <th>Reason</th>
+                <th>Status</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var d in Model)
+            {
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:8px;"><strong>@d.PrincipalEmployeeId</strong></td>
+                    <td>@d.DelegateEmployeeId</td>
+                    <td>@d.RoleName</td>
+                    <td>@d.CostCenter</td>
+                    <td>@d.StartUtc.ToString("yyyy-MM-dd") — @d.EndUtc.ToString("yyyy-MM-dd")</td>
+                    <td>@(string.IsNullOrWhiteSpace(d.Reason) ? "—" : d.Reason)</td>
+                    <td>
+                        <span class="badge @(d.IsCurrentlyActive ? "badge-ok" : d.IsRevoked ? "badge-off" : "badge-risk")">
+                            @(d.IsCurrentlyActive ? "Active" : d.IsRevoked ? "Revoked" : "Inactive")
+                        </span>
+                    </td>
+                    <td>
+                        @if (!d.IsRevoked)
+                        {
+                            <form asp-action="Revoke" method="post" style="display:inline;">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="delegationId" value="@d.Id" />
+                                <button type="submit" style="padding:4px 8px;background:#dc2626;color:#fff;border:none;border-radius:4px;cursor:pointer;">Revoke</button>
+                            </form>
+                        }
+                        else
+                        {
+                            <span style="color:#64748b;">—</span>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>

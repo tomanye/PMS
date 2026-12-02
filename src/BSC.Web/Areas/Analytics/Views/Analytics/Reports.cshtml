@@ -1,0 +1,163 @@
+@model BSC.Web.Areas.Analytics.Controllers.ReportBuilderViewModel
+@{
+    ViewData["Title"] = "Enterprise Report Builder (13 Types)";
+    var units = ViewBag.OrgUnits as IReadOnlyList<BSC.Domain.Organization.OrgUnit> ?? [];
+    var periods = ViewBag.Periods as IReadOnlyList<BSC.Domain.Scorecard.ReportingPeriod> ?? [];
+}
+
+<div class="card">
+    <h1 style="margin:0 0 6px;font-size:20px;">Enterprise Balanced Scorecard Report Builder</h1>
+    <p style="margin:0;color:#64748b;font-size:13px;">
+        Active Report: <strong>@Model.Report.Title</strong> | Scope: <strong>@Model.Report.ScopeLabel</strong> | Summary Avg: <strong>@Model.Report.SummaryAveragePercent.ToString("F2")%</strong>
+    </p>
+</div>
+
+<div class="card">
+    <form method="get" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end;">
+        <div>
+            <label style="display:block;font-size:12px;color:#475569;">Report Type (13 Types)</label>
+            <select name="reportType" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var rt in Enum.GetValues<BSC.Shared.ReportType>())
+                {
+                    <option value="@rt" selected="@(rt == Model.ActiveFilter.ReportType)">@rt</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label style="display:block;font-size:12px;color:#475569;">Org Unit</label>
+            <select name="orgUnitId" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                <option value="">All Scoped Units</option>
+                @foreach (var u in units)
+                {
+                    <option value="@u.Id" selected="@(Model.ActiveFilter.OrgUnitId == u.Id)">@u.Name</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label style="display:block;font-size:12px;color:#475569;">Perspective</label>
+            <select name="perspective" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                <option value="">All 4 Perspectives</option>
+                @foreach (var p in Enum.GetValues<BSC.Shared.PerspectiveKind>())
+                {
+                    <option value="@p" selected="@(Model.ActiveFilter.Perspective == p)">@p</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label style="display:block;font-size:12px;color:#475569;">Reporting Period</label>
+            <select name="reportingPeriodId" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                <option value="">Latest Period</option>
+                @foreach (var pd in periods)
+                {
+                    <option value="@pd.Id" selected="@(Model.ActiveFilter.ReportingPeriodId == pd.Id)">@pd.Code</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label style="display:block;font-size:12px;color:#475569;">Group By</label>
+            <select name="groupByField" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                <option value="Perspective" selected="@(Model.ActiveFilter.GroupByField == "Perspective")">Perspective</option>
+                <option value="OrgUnit" selected="@(Model.ActiveFilter.GroupByField == "OrgUnit")">Org Unit</option>
+            </select>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:7px 2px;">
+            <input type="checkbox" name="includeNonEligibleAudit" value="true" checked="@Model.ActiveFilter.IncludeNonEligibleAudit" />
+            <span>Include Non-Eligible (Audit)</span>
+        </label>
+        <button type="submit" style="padding:8px 14px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Generate Report</button>
+    </form>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+        @foreach (var fmt in Enum.GetValues<BSC.Shared.ExportFormat>())
+        {
+            <a asp-action="DownloadReport"
+               asp-route-reportType="@Model.ActiveFilter.ReportType"
+               asp-route-format="@fmt"
+               asp-route-orgUnitId="@Model.ActiveFilter.OrgUnitId"
+               asp-route-perspective="@Model.ActiveFilter.Perspective"
+               asp-route-reportingPeriodId="@Model.ActiveFilter.ReportingPeriodId"
+               asp-route-groupByField="@Model.ActiveFilter.GroupByField"
+               asp-route-includeNonEligibleAudit="@Model.ActiveFilter.IncludeNonEligibleAudit"
+               style="padding:7px 12px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;font-size:12px;">Export @fmt</a>
+        }
+    </div>
+</div>
+
+<div class="card">
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+            <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                <th style="padding:8px;">Category</th>
+                <th>Code</th>
+                <th>Title</th>
+                <th>Org Unit</th>
+                <th>Owner</th>
+                <th>Target</th>
+                <th>Actual</th>
+                <th>Achievement %</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var r in Model.Report.Rows)
+            {
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:8px;">@r.Category</td>
+                    <td>@r.Code</td>
+                    <td><strong>@r.Title</strong></td>
+                    <td>@r.OrgUnitName</td>
+                    <td>@r.Owner</td>
+                    <td>@r.Target.ToString("N2")</td>
+                    <td>@r.Actual.ToString("N2")</td>
+                    <td><strong>@r.AchievementPercent.ToString("F2")%</strong></td>
+                    <td>@r.Status</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+<div class="grid-4" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));">
+    <div class="card">
+        <h3 style="margin:0 0 10px;font-size:15px;">Save Reusable Report Template</h3>
+        <form asp-action="SaveTemplate" method="post" style="display:flex;flex-direction:column;gap:8px;">
+            @Html.AntiForgeryToken()
+            <input type="text" name="Name" placeholder="Template Name" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <input type="hidden" name="ReportType" value="@Model.ActiveFilter.ReportType" />
+            <input type="hidden" name="OrgUnitId" value="@Model.ActiveFilter.OrgUnitId" />
+            <input type="hidden" name="Perspective" value="@Model.ActiveFilter.Perspective" />
+            <input type="hidden" name="GroupByField" value="@Model.ActiveFilter.GroupByField" />
+            <input type="text" name="AggregationMode" value="WeightedAverage" style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <label style="font-size:12px;"><input type="checkbox" name="IsShared" value="true" checked /> Shared with team</label>
+            <button type="submit" style="padding:8px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Save Template</button>
+        </form>
+        <ul style="margin:10px 0 0;padding-left:18px;font-size:12px;">
+            @foreach (var t in Model.Templates)
+            {
+                <li><a asp-action="Reports" asp-route-reportType="@t.ReportType" asp-route-groupByField="@t.GroupByField">@t.Name (@t.ReportType)</a></li>
+            }
+        </ul>
+    </div>
+
+    <div class="card">
+        <h3 style="margin:0 0 10px;font-size:15px;">Schedule Automated Hangfire Distribution</h3>
+        <form asp-action="ScheduleReport" method="post" style="display:flex;flex-direction:column;gap:8px;">
+            @Html.AntiForgeryToken()
+            <select name="ReportTemplateId" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var t in Model.Templates) { <option value="@t.Id">@t.Name</option> }
+            </select>
+            <input type="text" name="CronExpression" value="0 7 * * 1" placeholder="Cron Expression" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <select name="ExportFormat" style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var fmt in Enum.GetValues<BSC.Shared.ExportFormat>()) { <option value="@fmt">@fmt</option> }
+            </select>
+            <input type="text" name="RecipientEmailsCsv" placeholder="exec@corp.local,hr@corp.local" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <button type="submit" style="padding:8px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;">Schedule Report</button>
+        </form>
+        <ul style="margin:10px 0 0;padding-left:18px;font-size:12px;">
+            @foreach (var s in Model.Schedules)
+            {
+                <li>Template #@s.ReportTemplateId • @s.ExportFormat • Cron <code>@s.CronExpression</code> → @s.RecipientEmailsCsv</li>
+            }
+        </ul>
+    </div>
+</div>

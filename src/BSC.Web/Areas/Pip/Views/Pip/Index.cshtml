@@ -1,0 +1,76 @@
+@model BSC.Web.Areas.Pip.Controllers.PipIndexVm
+@{
+    ViewData["Title"] = "PIP Governance (4-Day SLA)";
+    var orgUnits = ViewBag.OrgUnits as IReadOnlyList<BSC.Domain.Organization.OrgUnit> ?? [];
+}
+<div class="card">
+    <h1 style="margin:0 0 8px;font-size:20px;">Performance Improvement Plans (4-Day Acknowledgement SLA)</h1>
+    <form asp-action="Create" method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:12px;">
+        @Html.AntiForgeryToken()
+        <input type="text" name="EmployeeId" placeholder="Employee ID" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <select name="OrgUnitId" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+            @foreach (var u in orgUnits)
+            {
+                <option value="@u.Id">@u.Code — @u.Name</option>
+            }
+        </select>
+        <input type="text" name="CostCenter" placeholder="Cost Center" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <select name="Period" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+            @foreach (var sp in Enum.GetValues<BSC.Shared.SemiAnnualPeriod>())
+            {
+                <option value="@sp">@sp</option>
+            }
+        </select>
+        <input type="number" name="SourceEvaluationId" placeholder="Evaluation ID (optional)" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="DeficiencySummary" placeholder="Performance Deficiency Summary" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;grid-column:span 2;" />
+        <input type="text" name="CoachingObjective" placeholder="90-Day Coaching Objective" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;grid-column:span 2;" />
+        <button type="submit" style="padding:8px 14px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Initiate PIP</button>
+    </form>
+</div>
+
+<div class="card">
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+            <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                <th style="padding:8px;">Employee</th>
+                <th>Supervisor</th>
+                <th>Deficiency Summary</th>
+                <th>Coaching Objective</th>
+                <th>SLA Deadline (UTC)</th>
+                <th>Status</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var p in Model.Plans)
+            {
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:8px;"><strong>@p.EmployeeId</strong></td>
+                    <td>@p.SupervisorId</td>
+                    <td>@p.DeficiencySummary</td>
+                    <td>@p.CoachingObjective</td>
+                    <td>@p.AcknowledgementDeadlineUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                    <td>
+                        <span class="badge @(p.IsSlaBreached ? "badge-off" : "badge-ok")">
+                            @(p.IsSlaBreached ? "SLA Breached" : p.WorkflowStatus.ToString())
+                        </span>
+                    </td>
+                    <td>
+                        @if (!p.EmployeeApproved)
+                        {
+                            <form asp-action="Acknowledge" method="post" style="display:inline;">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="pipId" value="@p.Id" />
+                                <button type="submit" style="padding:4px 8px;background:#0f172a;color:#fff;border:none;border-radius:4px;cursor:pointer;">Acknowledge</button>
+                            </form>
+                        }
+                        else
+                        {
+                            <span class="badge badge-ok">Acknowledged</span>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>

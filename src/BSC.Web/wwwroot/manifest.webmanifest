@@ -1,0 +1,21 @@
+{
+  "name": "BSC Enterprise — Performance Management",
+  "short_name": "BSC EPDMS",
+  "description": "Enterprise Balanced Scorecard & Performance Management System (EPDMS/BSC)",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f172a",
+  "theme_color": "#1d4ed8",
+  "lang": "en",
+  "dir": "ltr",
+  "icons": [
+    {
+      "src": "/icons/bsc-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

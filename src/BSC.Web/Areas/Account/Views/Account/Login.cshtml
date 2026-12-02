@@ -1,0 +1,326 @@
+@model BSC.Web.Areas.Account.Controllers.LoginInputModel
+@inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment Env
+@inject Microsoft.Extensions.Configuration.IConfiguration Configuration
+@{
+    ViewData["Title"] = "Sign In — BSC Enterprise";
+    Layout = null;
+    var hasErrors = !ViewData.ModelState.IsValid;
+}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sign In — BSC Enterprise</title>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            font-family: 'Plus Jakarta Sans', 'Noto Sans Ethiopic', system-ui, sans-serif;
+            background: radial-gradient(circle at top left, #1e293b 0%, #0f172a 55%, #020617 100%);
+            color: #0f172a;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .login-shell {
+            width: 100%;
+            max-width: 440px;
+            background: #ffffff;
+            border-radius: 16px;
+            padding: 32px 30px;
+            box-shadow: 0 25px 60px rgba(2, 6, 23, 0.45);
+        }
+        .brand-mark {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 4px 10px;
+            border-radius: 8px;
+            background: #eff6ff;
+            color: #1d4ed8;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            margin-bottom: 12px;
+        }
+        h1 { margin: 0 0 6px; font-size: 22px; font-weight: 700; color: #0f172a; }
+        .subtitle { margin: 0 0 20px; color: #64748b; font-size: 13px; line-height: 1.5; }
+        .alert-error {
+            background: #fef2f2;
+            border: 1px solid #fca5a5;
+            color: #991b1b;
+            border-radius: 10px;
+            padding: 10px 14px;
+            font-size: 13px;
+            margin-bottom: 16px;
+        }
+        .alert-error ul { margin: 0; padding-left: 18px; }
+        .alert-success {
+            background: #f0fdf4;
+            border: 1px solid #86efac;
+            color: #166534;
+            border-radius: 10px;
+            padding: 10px 14px;
+            font-size: 13px;
+            margin-bottom: 16px;
+        }
+        .field { margin-bottom: 16px; }
+        .field label { display: block; font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 6px; }
+        .req-star { color: #dc2626; margin-left: 2px; }
+        .input-wrap { position: relative; }
+        .field input[type="email"],
+        .field input[type="password"],
+        .field input[type="text"] {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            font-size: 14px;
+            font-family: inherit;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .field input:focus {
+            outline: none;
+            border-color: #2563eb;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+        }
+        .toggle-pw {
+            position: absolute;
+            right: 10px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: transparent;
+            border: none;
+            color: #475569;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            padding: 4px 6px;
+        }
+        .field-validation-error {
+            display: block;
+            margin-top: 5px;
+            font-size: 12px;
+            color: #dc2626;
+        }
+        .row-between {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 18px;
+            font-size: 13px;
+            color: #475569;
+        }
+        .checkbox-label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+        .btn-submit {
+            width: 100%;
+            padding: 11px 16px;
+            background: #0f172a;
+            color: #ffffff;
+            border: none;
+            border-radius: 9px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.15s ease;
+        }
+        .btn-submit:hover { background: #1e293b; }
+        .btn-submit:disabled { opacity: 0.7; cursor: wait; }
+        .dev-box {
+            margin-top: 20px;
+            padding-top: 16px;
+            border-top: 1px solid #e2e8f0;
+            font-size: 12px;
+            color: #475569;
+        }
+        .dev-box summary { cursor: pointer; font-weight: 600; color: #334155; }
+        .dev-accounts { display: grid; gap: 6px; margin-top: 10px; }
+        .dev-btn {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            width: 100%;
+            text-align: left;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 7px;
+            padding: 6px 10px;
+            font-size: 12px;
+            cursor: pointer;
+            color: #0f172a;
+        }
+        .dev-btn:hover { background: #eff6ff; border-color: #93c5fd; }
+        .dev-role { font-size: 11px; font-weight: 600; color: #2563eb; }
+    </style>
+</head>
+<body>
+    <div class="login-shell">
+        <div class="brand-mark">BSC Enterprise · Plan 2019 EC</div>
+        <h1>Sign In to Balanced Scorecard</h1>
+        <p class="subtitle">Authenticate with your corporate credentials to load your role-based dashboard and scorecard permissions.</p>
+
+        @if (TempData["Success"] is string okMsg)
+        {
+            <div class="alert-success" role="status">@okMsg</div>
+        }
+
+        @if (hasErrors)
+        {
+            <div class="alert-error" role="alert">
+                @Html.ValidationSummary(excludePropertyErrors: false)
+            </div>
+        }
+
+        <div id="clientErrorBox" class="alert-error" role="alert" style="display:none;"></div>
+
+        <form id="loginForm" asp-area="Account" asp-controller="Account" asp-action="Login" method="post" novalidate>
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="returnUrl" value="@ViewBag.ReturnUrl" />
+
+            <div class="field">
+                <label for="Email">Work Email <span class="req-star">*</span></label>
+                <input id="Email" name="Email" type="email" value="@Model?.Email" autocomplete="username" placeholder="name@bsc.local" required />
+                <span class="field-validation-error" id="emailClientErr"></span>
+            </div>
+
+            <div class="field">
+                <label for="Password">Password <span class="req-star">*</span></label>
+                <div class="input-wrap">
+                    <input id="Password" name="Password" type="password" autocomplete="current-password" placeholder="Enter your password" required />
+                    <button type="button" class="toggle-pw" id="togglePwBtn" aria-label="Toggle password visibility">Show</button>
+                </div>
+                <span class="field-validation-error" id="passwordClientErr"></span>
+            </div>
+
+            <div class="row-between">
+                <label class="checkbox-label">
+                    <input type="checkbox" name="RememberMe" value="true" @(Model?.RememberMe == true ? "checked" : "") />
+                    <span>Keep me signed in (60m sliding)</span>
+                </label>
+            </div>
+
+            <button type="submit" id="submitBtn" class="btn-submit">Sign In</button>
+        </form>
+        @if (!string.IsNullOrWhiteSpace(Configuration["Sso:OpenIdConnect:Authority"]))
+        {
+            <div style="margin-top:14px;display:flex;align-items:center;gap:10px;">
+                <div style="flex:1;height:1px;background:#e2e8f0;"></div>
+                <span style="font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:.04em;">or</span>
+                <div style="flex:1;height:1px;background:#e2e8f0;"></div>
+            </div>
+            <a class="btn-sso" href="@Url.Action("ExternalLogin", "Account", new { area = "Account", provider = "OIDC", returnUrl = ViewBag.ReturnUrl })"
+               style="margin-top:14px;display:flex;width:100%;justify-content:center;align-items:center;gap:8px;padding:11px 14px;border-radius:10px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-weight:600;font-size:13px;text-decoration:none;">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Zm0 2.3 7 3.9v7.6l-7 3.9-7-3.9V8.2l7-3.9Z" fill="#1d4ed8"/></svg>
+                Sign in with Single Sign-On (SSO)
+            </a>
+            <p style="margin:8px 0 0;font-size:11px;color:#64748b;text-align:center;">Corporate accounts use Microsoft Entra ID / Keycloak via OpenID Connect.</p>
+        }
+
+        @if (Env.IsDevelopment())
+        {
+            <details class="dev-box">
+                <summary>Development Demo Accounts (Click to populate)</summary>
+                <div class="dev-accounts">
+                    <button type="button" class="dev-btn" data-email="admin@bsc.local"><span>admin@bsc.local</span><span class="dev-role">SuperAdmin</span></button>
+                    <button type="button" class="dev-btn" data-email="hr@bsc.local"><span>hr@bsc.local</span><span class="dev-role">Corporate_HR</span></button>
+                    <button type="button" class="dev-btn" data-email="selamawit.bekele@bsc.local"><span>selamawit.bekele@bsc.local</span><span class="dev-role">Corporate_VP</span></button>
+                    <button type="button" class="dev-btn" data-email="dawit.tesfaye@bsc.local"><span>dawit.tesfaye@bsc.local</span><span class="dev-role">Director</span></button>
+                    <button type="button" class="dev-btn" data-email="branch@bsc.local"><span>branch@bsc.local</span><span class="dev-role">Branch_Manager</span></button>
+                    <button type="button" class="dev-btn" data-email="hanna.girma@bsc.local"><span>hanna.girma@bsc.local</span><span class="dev-role">Employee</span></button>
+                </div>
+                <div style="margin-top:8px;color:#64748b;">Default dev password: <code>Bsc@2026!Admin</code></div>
+            </details>
+        }
+    </div>
+
+    <script>
+        (function () {
+            var pw = document.getElementById("Password");
+            var toggle = document.getElementById("togglePwBtn");
+            var email = document.getElementById("Email");
+            var form = document.getElementById("loginForm");
+            var errBox = document.getElementById("clientErrorBox");
+            var submitBtn = document.getElementById("submitBtn");
+
+            if (toggle && pw) {
+                toggle.addEventListener("click", function () {
+                    var isPw = pw.type === "password";
+                    pw.type = isPw ? "text" : "password";
+                    toggle.textContent = isPw ? "Hide" : "Show";
+                });
+            }
+
+            document.querySelectorAll(".dev-btn").forEach(function (btn) {
+                btn.addEventListener("click", function () {
+                    if (email) email.value = btn.getAttribute("data-email") || "";
+                    if (pw) pw.value = "Bsc@2026!Admin";
+                    if (errBox) errBox.style.display = "none";
+                });
+            });
+
+            if (form) {
+                form.addEventListener("submit", function (e) {
+                    var errors = [];
+                    var emailVal = (email.value || "").trim();
+                    var pwVal = pw.value || "";
+                    document.getElementById("emailClientErr").textContent = "";
+                    document.getElementById("passwordClientErr").textContent = "";
+
+                    if (!emailVal) {
+                        document.getElementById("emailClientErr").textContent = "Work email is required.";
+                        errors.push("Work email is required.");
+                    } else if (emailVal.indexOf("@@") < 1 || emailVal.indexOf(".", emailVal.indexOf("@@")) === -1) {
+                        document.getElementById("emailClientErr").textContent = "Enter a valid organizational email.";
+                        errors.push("Enter a valid organizational email.");
+                    }
+
+                    if (!pwVal) {
+                        document.getElementById("passwordClientErr").textContent = "Password is required.";
+                        errors.push("Password is required.");
+                    }
+
+                    if (errors.length > 0) {
+                        e.preventDefault();
+                        errBox.textContent = errors[0];
+                        errBox.style.display = "block";
+                        return;
+                    }
+
+                    if (submitBtn) {
+                        submitBtn.disabled = true;
+                        submitBtn.textContent = "Signing in...";
+                    }
+                });
+            }
+
+            if (email) {
+                email.addEventListener("input", function () {
+                    document.getElementById("emailClientErr").textContent = "";
+                    if (errBox) errBox.style.display = "none";
+                });
+            }
+            if (pw) {
+                pw.addEventListener("input", function () {
+                    document.getElementById("passwordClientErr").textContent = "";
+                    if (errBox) errBox.style.display = "none";
+                });
+            }
+
+            try {
+                var params = new URLSearchParams(window.location.search || "");
+                if (params.get("expired") === "1" && errBox) {
+                    errBox.textContent = "Your session expired or was invalidated. Please sign in again to continue.";
+                    errBox.style.display = "block";
+                }
+            } catch (_) {
+                // ignore URLSearchParams errors
+            }
+        })();
+    </script>
+</body>
+</html>

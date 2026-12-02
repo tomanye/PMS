@@ -1,0 +1,691 @@
+@using BSC.Shared
+@{
+    ViewData["Title"] = "Roles, Permissions & User Access (RBAC)";
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+    <style>
+        .rbac-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; }
+        .rbac-tab { padding: 8px 14px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; font-size: 13px; font-weight: 600; cursor: pointer; }
+        .rbac-tab.active { background: #0f172a; color: #ffffff; border-color: #0f172a; }
+        .perm-module-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; margin-top: 10px; }
+        .perm-module-card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; background: #f8fafc; }
+        .perm-module-hdr { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid #cbd5e1; }
+        .perm-module-title { font-size: 13px; font-weight: 700; color: #0f172a; }
+        .perm-module-actions { display: flex; gap: 6px; }
+        .perm-mini-btn { font-size: 11px; padding: 2px 7px; border-radius: 5px; border: 1px solid #cbd5e1; background: #ffffff; color: #334155; cursor: pointer; }
+        .perm-mini-btn:hover { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
+        .perm-item-row { display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; font-size: 12px; color: #334155; cursor: pointer; }
+        .perm-item-row input { margin-top: 2px; }
+        .perm-item-sub { display: block; font-size: 11px; color: #64748b; }
+        .rbac-role-chip { display: inline-block; padding: 2px 7px; border-radius: 6px; background: #dbeafe; color: #1e40af; font-size: 11px; font-weight: 600; margin: 2px 4px 2px 0; }
+    </style>
+}
+
+<div id="rbacAntiForgery" style="display:none;">@Html.AntiForgeryToken()</div>
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">Centralized Roles, Permissions &amp; User Access (RBAC)</h1>
+        <p class="bsc-page-subtitle">Configure enterprise roles, granular module permissions (Create, Read, Update, Delete, Approve, Reject, Export, Print, Manage Settings), and multi-role user assignments.</p>
+    </div>
+    <div class="bsc-toolbar-actions">
+        <button type="button" id="btnRefreshRbac" class="bsc-btn bsc-btn-secondary">Refresh</button>
+        <permission-guard require-permission="@BscPermissions.RbacCreate">
+            <button type="button" id="btnNewRole" class="bsc-btn bsc-btn-primary">+ New Role</button>
+            <button type="button" id="btnProvisionUser" class="bsc-btn bsc-btn-dark">+ Provision User</button>
+        </permission-guard>
+    </div>
+</div>
+
+<div class="grid-4">
+    <div class="card">
+        <div style="font-size:12px;color:#64748b;">Defined Roles</div>
+        <div id="kpiRoleCount" style="font-size:26px;font-weight:700;">—</div>
+    </div>
+    <div class="card">
+        <div style="font-size:12px;color:#64748b;">User Accounts</div>
+        <div id="kpiUserCount" style="font-size:26px;font-weight:700;">—</div>
+    </div>
+    <div class="card">
+        <div style="font-size:12px;color:#64748b;">Granular Permissions</div>
+        <div id="kpiPermCount" style="font-size:26px;font-weight:700;">—</div>
+    </div>
+    <div class="card">
+        <div style="font-size:12px;color:#64748b;">Locked Accounts</div>
+        <div id="kpiLockedCount" style="font-size:26px;font-weight:700;color:#dc2626;">—</div>
+    </div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="rbac-tabs">
+        <button type="button" class="rbac-tab active" data-tab="roles">1. Roles &amp; Permission Matrix</button>
+        <button type="button" class="rbac-tab" data-tab="users">2. Users &amp; Multi-Role Assignments</button>
+    </div>
+
+    <div id="panelRoles">
+        <div id="rolesGrid"></div>
+    </div>
+
+    <div id="panelUsers" style="display:none;">
+        <div id="usersGrid"></div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script src="~/js/bsc-crud.js"></script>
+    <script>
+        (function () {
+            const auth = window.PermissionGuard || window.bscAuth || { can: () => false };
+            const urls = {
+                workspace: "@Url.Action("WorkspaceJson", "Rbac", new { area = "Configuration" })",
+                createRole: "@Url.Action("CreateRoleJson", "Rbac", new { area = "Configuration" })",
+                updateRole: "@Url.Action("UpdateRoleJson", "Rbac", new { area = "Configuration" })",
+                deleteRole: "@Url.Action("DeleteRoleJson", "Rbac", new { area = "Configuration" })",
+                provisionUser: "@Url.Action("ProvisionUserJson", "Rbac", new { area = "Configuration" })",
+                saveUserAccess: "@Url.Action("SaveUserAccessJson", "Rbac", new { area = "Configuration" })",
+                resetPassword: "@Url.Action("ResetPasswordJson", "Rbac", new { area = "Configuration" })"
+            };
+
+            let state = {
+                permissionCatalog: [],
+                roles: [],
+                users: [],
+                orgUnits: [],
+                employees: []
+            };
+
+            $(".rbac-tab").on("click", function () {
+                const t = $(this).data("tab");
+                $(".rbac-tab").removeClass("active");
+                $(this).addClass("active");
+                $("#panelRoles").toggle(t === "roles");
+                $("#panelUsers").toggle(t === "users");
+            });
+
+            function groupPermissionsByModule(catalog) {
+                const map = {};
+                const order = [];
+                (catalog || []).forEach(function (p) {
+                    if (!map[p.module]) {
+                        map[p.module] = [];
+                        order.push(p.module);
+                    }
+                    map[p.module].push(p);
+                });
+                return order.map(m => ({ module: m, items: map[m] }));
+            }
+
+            const rolesGrid = $("#rolesGrid").dxDataGrid({
+                dataSource: [],
+                keyExpr: "id",
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                wordWrapEnabled: true,
+                searchPanel: { visible: true, width: 260, placeholder: "Search roles, descriptions..." },
+                filterRow: { visible: true },
+                paging: { pageSize: 15 },
+                pager: { showPageSizeSelector: true, allowedPageSizes: [10, 15, 30], showInfo: true },
+                columns: [
+                    {
+                        dataField: "name",
+                        caption: "Role Name",
+                        width: 190,
+                        cellTemplate: function (el, opts) {
+                            const r = opts.data;
+                            $("<strong>").text(r.name || "").appendTo(el);
+                            if (r.isSystemRole) {
+                                $("<span>").addClass("badge badge-good").css("marginLeft", "6px").text("System").appendTo(el);
+                            }
+                        }
+                    },
+                    { dataField: "description", caption: "Governance Scope & Description" },
+                    {
+                        caption: "Assigned Users",
+                        dataField: "assignedUserCount",
+                        width: 120,
+                        dataType: "number"
+                    },
+                    {
+                        caption: "Granted Permissions",
+                        width: 145,
+                        calculateCellValue: d => (d.permissions || []).length,
+                        cellTemplate: function (el, opts) {
+                            const cnt = (opts.data.permissions || []).length;
+                            window.bscCrud.renderBadge(el, `${cnt} permission(s)`, cnt > 0 ? "badge-ok" : "badge-risk");
+                        }
+                    },
+                    {
+                        caption: "Actions",
+                        width: 240,
+                        allowFiltering: false,
+                        allowSorting: false,
+                        cellTemplate: function (el, opts) {
+                            const r = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "View Matrix", variant: "view", onClick: () => openRoleModal(r, true) },
+                                {
+                                    text: "Edit Permissions",
+                                    variant: "edit",
+                                    visible: auth.can("Rbac.Update"),
+                                    onClick: () => openRoleModal(r, false)
+                                },
+                                {
+                                    text: "Delete",
+                                    variant: "danger",
+                                    visible: !r.isSystemRole && auth.can("Rbac.Delete"),
+                                    onClick: () => deleteRole(r)
+                                }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            const usersGrid = $("#usersGrid").dxDataGrid({
+                dataSource: [],
+                keyExpr: "userId",
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                wordWrapEnabled: true,
+                searchPanel: { visible: true, width: 260, placeholder: "Search user, employee ID, role..." },
+                filterRow: { visible: true },
+                headerFilter: { visible: true },
+                paging: { pageSize: 15 },
+                pager: { showPageSizeSelector: true, allowedPageSizes: [10, 15, 30, 50], showInfo: true },
+                columns: [
+                    { dataField: "employeeId", caption: "Emp ID", width: 105 },
+                    {
+                        dataField: "fullName",
+                        caption: "User & Email",
+                        cellTemplate: function (el, opts) {
+                            const u = opts.data;
+                            $("<div>").css("fontWeight", "600").text(u.fullName || u.userName).appendTo(el);
+                            $("<div>").css({ fontSize: "12px", color: "#64748b" }).text(u.email || "").appendTo(el);
+                        }
+                    },
+                    { dataField: "orgUnitName", caption: "Org Unit" },
+                    {
+                        caption: "Assigned Roles",
+                        calculateCellValue: u => (u.roles || []).join(", "),
+                        cellTemplate: function (el, opts) {
+                            const $wrap = $("<div>");
+                            (opts.data.roles || []).forEach(function (rn) {
+                                $("<span>").addClass("rbac-role-chip").text(rn).appendTo($wrap);
+                            });
+                            $wrap.appendTo(el);
+                        }
+                    },
+                    {
+                        dataField: "dashboardPersona",
+                        caption: "Dashboard Persona",
+                        width: 140,
+                        cellTemplate: function (el, opts) {
+                            const p = opts.data.dashboardPersona || "Employee";
+                            const cls = p === "Admin" ? "badge-good" : p === "Manager" ? "badge-ok" : "badge-draft";
+                            window.bscCrud.renderBadge(el, p, cls);
+                        }
+                    },
+                    {
+                        caption: "Effective Perms",
+                        width: 120,
+                        calculateCellValue: u => (u.effectivePermissions || []).length
+                    },
+                    {
+                        dataField: "isLockedOut",
+                        caption: "Status",
+                        width: 105,
+                        cellTemplate: function (el, opts) {
+                            const locked = !!opts.data.isLockedOut;
+                            window.bscCrud.renderBadge(el, locked ? "Locked" : "Active", locked ? "badge-off" : "badge-ok");
+                        }
+                    },
+                    {
+                        caption: "Actions",
+                        width: 260,
+                        allowFiltering: false,
+                        allowSorting: false,
+                        cellTemplate: function (el, opts) {
+                            const u = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "View", variant: "view", onClick: () => openViewUserModal(u) },
+                                {
+                                    text: "Roles & Perms",
+                                    variant: "edit",
+                                    visible: auth.can("Rbac.Update"),
+                                    onClick: () => openEditUserAccessModal(u)
+                                },
+                                {
+                                    text: "Reset Pw",
+                                    variant: "warn",
+                                    visible: auth.can("Rbac.ManageSettings"),
+                                    onClick: () => openResetPasswordModal(u)
+                                }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            async function loadWorkspace() {
+                const res = await window.bscCrud.request(urls.workspace, { method: "GET", loadingMessage: "Loading RBAC workspace..." });
+                if (!res.ok) return;
+                state = res.data || state;
+                rolesGrid.option("dataSource", state.roles || []);
+                usersGrid.option("dataSource", state.users || []);
+                $("#kpiRoleCount").text(String((state.roles || []).length));
+                $("#kpiUserCount").text(String((state.users || []).length));
+                $("#kpiPermCount").text(String((state.permissionCatalog || []).length));
+                $("#kpiLockedCount").text(String((state.users || []).filter(u => u.isLockedOut).length));
+            }
+
+            function buildPermissionCheckGrid(initialSelected, readOnly) {
+                const selectedSet = {};
+                (initialSelected || []).forEach(k => { selectedSet[k] = true; });
+                const groups = groupPermissionsByModule(state.permissionCatalog);
+
+                const $container = $("<div>");
+                if (!readOnly) {
+                    const $topBar = $("<div>").css({ display: "flex", gap: "8px", marginBottom: "8px", flexWrap: "wrap" }).appendTo($container);
+                    $("<button>").attr("type", "button").addClass("bsc-btn bsc-btn-secondary").text("Select All Permissions")
+                        .on("click", function () {
+                            $container.find("input.rbac-perm-chk").prop("checked", true).trigger("change");
+                        }).appendTo($topBar);
+                    $("<button>").attr("type", "button").addClass("bsc-btn bsc-btn-secondary").text("Clear All Permissions")
+                        .on("click", function () {
+                            $container.find("input.rbac-perm-chk").prop("checked", false).trigger("change");
+                        }).appendTo($topBar);
+                }
+
+                const $grid = $("<div>").addClass("perm-module-grid").appendTo($container);
+                groups.forEach(function (g) {
+                    const $card = $("<div>").addClass("perm-module-card").appendTo($grid);
+                    const $hdr = $("<div>").addClass("perm-module-hdr").appendTo($card);
+                    $("<span>").addClass("perm-module-title").text(g.module).appendTo($hdr);
+
+                    if (!readOnly) {
+                        const $btns = $("<div>").addClass("perm-module-actions").appendTo($hdr);
+                        $("<button>").attr("type", "button").addClass("perm-mini-btn").text("All")
+                            .on("click", function () {
+                                $card.find("input.rbac-perm-chk").prop("checked", true).trigger("change");
+                            }).appendTo($btns);
+                        $("<button>").attr("type", "button").addClass("perm-mini-btn").text("None")
+                            .on("click", function () {
+                                $card.find("input.rbac-perm-chk").prop("checked", false).trigger("change");
+                            }).appendTo($btns);
+                    }
+
+                    g.items.forEach(function (p) {
+                        const $row = $("<label>").addClass("perm-item-row").appendTo($card);
+                        const $chk = $("<input>")
+                            .attr("type", "checkbox")
+                            .addClass("rbac-perm-chk")
+                            .attr("data-perm", p.key)
+                            .prop("checked", !!selectedSet[p.key])
+                            .prop("disabled", !!readOnly)
+                            .on("change", function () {
+                                selectedSet[p.key] = this.checked;
+                            })
+                            .appendTo($row);
+                        const $txt = $("<div>").appendTo($row);
+                        $("<strong>").text(`${p.action} — ${p.label}`).appendTo($txt);
+                        $("<span>").addClass("perm-item-sub").text(p.description || p.key).appendTo($txt);
+                    });
+                });
+
+                return {
+                    $element: $container,
+                    getSelected: function () {
+                        return Object.keys(selectedSet).filter(k => !!selectedSet[k]);
+                    }
+                };
+            }
+
+            function openRoleModal(role, readOnly) {
+                const isNew = !role;
+                const host = document.createElement("div");
+                document.body.appendChild(host);
+                let popupInstance = null;
+                let $nameInput = null;
+                let $descInput = null;
+                let $errorBox = null;
+                const permWidget = buildPermissionCheckGrid(role ? role.permissions : [], readOnly);
+
+                async function handleSave() {
+                    const name = ($nameInput.dxTextBox("instance").option("value") || "").trim();
+                    const description = ($descInput.dxTextArea("instance").option("value") || "").trim();
+                    const permissions = permWidget.getSelected();
+                    if (!name) {
+                        $errorBox.empty().append($("<strong>").text("Role Name is required.")).show();
+                        return;
+                    }
+                    const endpoint = isNew ? urls.createRole : urls.updateRole;
+                    const body = isNew
+                        ? { name: name, description: description, permissions: permissions }
+                        : { roleId: role.id, name: name, description: description, permissions: permissions };
+
+                    const res = await window.bscCrud.request(endpoint, {
+                        method: "POST",
+                        body: body,
+                        loadingMessage: "Saving role permissions...",
+                        notifyOnError: false
+                    });
+                    if (!res.ok) {
+                        $errorBox.empty().append($("<strong>").text(res.error || "Failed to save role.")).show();
+                        return;
+                    }
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    popupInstance.hide();
+                    await loadWorkspace();
+                }
+
+                const toolbarItems = [];
+                if (!readOnly) {
+                    toolbarItems.push({
+                        widget: "dxButton",
+                        toolbar: "bottom",
+                        location: "after",
+                        options: { text: "Cancel", stylingMode: "outlined", onClick: () => popupInstance.hide() }
+                    });
+                    toolbarItems.push({
+                        widget: "dxButton",
+                        toolbar: "bottom",
+                        location: "after",
+                        options: { text: isNew ? "Create Role" : "Save Role & Permissions", type: "default", stylingMode: "contained", onClick: handleSave }
+                    });
+                } else {
+                    toolbarItems.push({
+                        widget: "dxButton",
+                        toolbar: "bottom",
+                        location: "after",
+                        options: { text: "Close", type: "default", stylingMode: "contained", onClick: () => popupInstance.hide() }
+                    });
+                }
+
+                popupInstance = $(host).dxPopup({
+                    visible: true,
+                    width: "min(980px, 96vw)",
+                    maxWidth: "96vw",
+                    height: "auto",
+                    maxHeight: "92vh",
+                    dragEnabled: true,
+                    resizeEnabled: true,
+                    hideOnOutsideClick: false,
+                    showTitle: true,
+                    showCloseButton: true,
+                    title: isNew ? "Create New RBAC Role" : (readOnly ? `Role Matrix — ${role.name}` : `Edit Role & Permissions — ${role.name}`),
+                    toolbarItems: toolbarItems,
+                    contentTemplate: function (contentElement) {
+                        const $scroll = $("<div>").appendTo(contentElement);
+                        $scroll.dxScrollView({
+                            width: "100%",
+                            height: "100%",
+                            contentTemplate: function (scrollContent) {
+                                const $body = $("<div>").addClass("bsc-popup-body").appendTo(scrollContent);
+                                $errorBox = $("<div>").addClass("bsc-modal-error").appendTo($body);
+
+                                const $meta = $("<div>").css({ display: "grid", gridTemplateColumns: "1fr 1.6fr", gap: "12px", marginBottom: "14px" }).appendTo($body);
+                                const $f1 = $("<div>").appendTo($meta);
+                                $("<label>").css({ display: "block", fontSize: "12px", fontWeight: "600", marginBottom: "4px" }).text("Role Name *").appendTo($f1);
+                                $nameInput = $("<div>").appendTo($f1).dxTextBox({
+                                    value: role ? role.name : "",
+                                    readOnly: readOnly || (role && role.isSystemRole),
+                                    placeholder: "e.g. AuditCoordinator"
+                                });
+
+                                const $f2 = $("<div>").appendTo($meta);
+                                $("<label>").css({ display: "block", fontSize: "12px", fontWeight: "600", marginBottom: "4px" }).text("Scope Description").appendTo($f2);
+                                $descInput = $("<div>").appendTo($f2).dxTextArea({
+                                    value: role ? role.description : "",
+                                    readOnly: readOnly,
+                                    height: 44
+                                });
+
+                                $("<h3>").css({ margin: "6px 0", fontSize: "14px", color: "#0f172a" }).text("Module & Action Permission Matrix").appendTo($body);
+                                permWidget.$element.appendTo($body);
+                            }
+                        });
+                    },
+                    onHidden: function () {
+                        try { popupInstance.dispose(); } catch (_) {}
+                        host.remove();
+                    }
+                }).dxPopup("instance");
+            }
+
+            async function deleteRole(role) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Delete Custom Role",
+                    messageText: `Delete role "${role.name}"?`,
+                    subText: "Built-in system roles or roles currently assigned to users cannot be deleted."
+                });
+                if (!confirmed) return;
+
+                const res = await window.bscCrud.request(`${urls.deleteRole}?roleId=${encodeURIComponent(role.id)}`, {
+                    method: "POST",
+                    loadingMessage: "Deleting Role..."
+                });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    await loadWorkspace();
+                }
+            }
+
+            function openViewUserModal(u) {
+                window.bscCrud.openDetailModal({
+                    title: `${u.employeeId} — ${u.fullName}`,
+                    subtitle: `${u.email} • Persona: ${u.dashboardPersona}`,
+                    width: "min(820px, 95vw)",
+                    sections: [
+                        {
+                            title: "Account & Scope",
+                            fields: [
+                                { label: "Employee ID", value: u.employeeId },
+                                { label: "Full Name", value: u.fullName },
+                                { label: "Email", value: u.email },
+                                { label: "Organizational Unit", value: u.orgUnitName },
+                                { label: "Cost Center", value: u.costCenter },
+                                { label: "Dashboard Persona", value: u.dashboardPersona, badgeClass: "badge-good" },
+                                { label: "Lockout Status", value: u.isLockedOut ? "Locked" : "Active", badgeClass: u.isLockedOut ? "badge-off" : "badge-ok" },
+                                { label: "Assigned Roles", value: (u.roles || []).join(", ") }
+                            ]
+                        },
+                        {
+                            title: `Effective Permissions (${(u.effectivePermissions || []).length})`,
+                            fields: [
+                                { label: "Direct User Overrides", value: (u.directPermissions || []).length ? u.directPermissions.join(", ") : "None (Inherited from Roles)" },
+                                { label: "All Effective Claims", value: (u.effectivePermissions || []).join(", ") }
+                            ]
+                        }
+                    ],
+                    actions: auth.can("Rbac.Update") ? [
+                        { text: "Edit Roles & Permissions", type: "default", stylingMode: "contained", onClick: () => openEditUserAccessModal(u) }
+                    ] : []
+                });
+            }
+
+            function openEditUserAccessModal(u) {
+                const roleNames = (state.roles || []).map(r => r.name);
+                const permItems = (state.permissionCatalog || []).map(p => ({ key: p.key, label: `${p.module}: ${p.action} (${p.key})` }));
+                const unitItems = [{ id: null, label: "(Enterprise / Unscoped)" }].concat(state.orgUnits || []);
+
+                window.bscCrud.openFormModal({
+                    title: `Manage User Access — ${u.fullName}`,
+                    subtitle: `${u.email} (Emp ID: ${u.employeeId})`,
+                    saveUrl: urls.saveUserAccess,
+                    submitText: "Save User Access",
+                    width: "min(860px, 95vw)",
+                    formData: {
+                        userId: u.userId,
+                        roles: (u.roles || []).slice(),
+                        directPermissions: (u.directPermissions || []).slice(),
+                        orgUnitId: u.orgUnitId || null,
+                        costCenter: u.costCenter || "CORP01",
+                        isLockedOut: !!u.isLockedOut
+                    },
+                    onFieldDataChanged: function (e) {
+                        if (e.dataField === "orgUnitId") {
+                            const ou = (state.orgUnits || []).find(x => x.id === e.value);
+                            if (ou) e.component.updateData("costCenter", ou.costCenter);
+                        }
+                    },
+                    items: [
+                        {
+                            dataField: "roles",
+                            colSpan: 2,
+                            label: { text: "Assigned Roles (Multi-Role Supported)" },
+                            isRequired: true,
+                            editorType: "dxTagBox",
+                            editorOptions: {
+                                items: roleNames,
+                                showSelectionControls: true,
+                                searchEnabled: true,
+                                applyValueMode: "instantly",
+                                placeholder: "Select one or more roles..."
+                            },
+                            validationRules: [{ type: "required", message: "At least one role is required." }]
+                        },
+                        {
+                            dataField: "orgUnitId",
+                            label: { text: "Organizational Unit Scope" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: unitItems, valueExpr: "id", displayExpr: "label", searchEnabled: true }
+                        },
+                        {
+                            dataField: "costCenter",
+                            label: { text: "Cost Center" },
+                            isRequired: true,
+                            validationRules: [{ type: "required" }]
+                        },
+                        {
+                            dataField: "directPermissions",
+                            colSpan: 2,
+                            label: { text: "Direct User Permission Overrides (Additive to Role Permissions)" },
+                            editorType: "dxTagBox",
+                            editorOptions: {
+                                dataSource: permItems,
+                                valueExpr: "key",
+                                displayExpr: "label",
+                                showSelectionControls: true,
+                                searchEnabled: true,
+                                maxDisplayedTags: 6,
+                                showMultiTagOnly: false
+                            }
+                        },
+                        {
+                            dataField: "isLockedOut",
+                            colSpan: 2,
+                            label: { text: "Lock Account (Prevent Sign-In)" },
+                            editorType: "dxSwitch"
+                        }
+                    ],
+                    onSaved: loadWorkspace
+                });
+            }
+
+            function openProvisionUserModal() {
+                const roleNames = (state.roles || []).map(r => r.name);
+                const empItems = state.employees || [];
+                const unitItems = state.orgUnits || [];
+                const defEmp = empItems[0] || { employeeId: "", email: "", fullName: "", orgUnitId: unitItems[0]?.id, costCenter: "CORP01" };
+
+                window.bscCrud.openFormModal({
+                    title: "Provision User Account",
+                    subtitle: "Create an ASP.NET Identity account linked to an Employee record and initial Role.",
+                    saveUrl: urls.provisionUser,
+                    submitText: "Provision Account",
+                    formData: {
+                        employeeId: defEmp.employeeId || "",
+                        email: defEmp.email || "",
+                        fullName: defEmp.fullName || "",
+                        orgUnitId: defEmp.orgUnitId || null,
+                        costCenter: defEmp.costCenter || "CORP01",
+                        roleName: roleNames.includes("Non_ManagementEmployee") ? "Non_ManagementEmployee" : (roleNames[0] || ""),
+                        initialPassword: ""
+                    },
+                    onFieldDataChanged: function (e) {
+                        if (e.dataField === "employeeId") {
+                            const emp = empItems.find(x => x.employeeId === e.value);
+                            if (emp) {
+                                e.component.updateData("email", emp.email);
+                                e.component.updateData("fullName", emp.fullName);
+                                e.component.updateData("orgUnitId", emp.orgUnitId);
+                                e.component.updateData("costCenter", emp.costCenter);
+                            }
+                        }
+                    },
+                    items: [
+                        {
+                            dataField: "employeeId",
+                            colSpan: 2,
+                            label: { text: "Employee Record" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: empItems, valueExpr: "employeeId", displayExpr: "label", searchEnabled: true, acceptCustomValue: true },
+                            validationRules: [{ type: "required" }]
+                        },
+                        { dataField: "fullName", label: { text: "Full Name" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "email", label: { text: "Work Email" }, isRequired: true, validationRules: [{ type: "required" }, { type: "email" }] },
+                        {
+                            dataField: "orgUnitId",
+                            label: { text: "Organizational Unit" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: unitItems, valueExpr: "id", displayExpr: "label", searchEnabled: true }
+                        },
+                        { dataField: "costCenter", label: { text: "Cost Center" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        {
+                            dataField: "roleName",
+                            label: { text: "Initial Role" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { items: roleNames, searchEnabled: true },
+                            validationRules: [{ type: "required" }]
+                        },
+                        {
+                            dataField: "initialPassword",
+                            label: { text: "Initial Password" },
+                            isRequired: true,
+                            editorOptions: { mode: "password", placeholder: "Min 10 chars, upper, lower, digit, symbol" },
+                            validationRules: [{ type: "required" }, { type: "stringLength", min: 10 }]
+                        }
+                    ],
+                    onSaved: loadWorkspace
+                });
+            }
+
+            function openResetPasswordModal(u) {
+                window.bscCrud.openFormModal({
+                    title: `Reset Password — ${u.fullName}`,
+                    subtitle: `${u.email} (Security tokens & active sessions will be rotated)`,
+                    saveUrl: urls.resetPassword,
+                    submitText: "Reset Password",
+                    width: "min(520px, 95vw)",
+                    colCount: 1,
+                    colCountByScreen: { xs: 1, sm: 1 },
+                    formData: { userId: u.userId, newPassword: "" },
+                    items: [
+                        {
+                            dataField: "newPassword",
+                            label: { text: "New Strong Password" },
+                            isRequired: true,
+                            editorOptions: { mode: "password", placeholder: "At least 10 characters with upper, lower, digit, symbol" },
+                            validationRules: [{ type: "required" }, { type: "stringLength", min: 10 }]
+                        }
+                    ],
+                    onSaved: loadWorkspace
+                });
+            }
+
+            $("#btnRefreshRbac").on("click", loadWorkspace);
+            $("#btnNewRole").on("click", () => openRoleModal(null, false));
+            $("#btnProvisionUser").on("click", openProvisionUserModal);
+
+            loadWorkspace();
+        })();
+    </script>
+}

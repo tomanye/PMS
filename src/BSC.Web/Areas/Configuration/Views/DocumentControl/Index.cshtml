@@ -1,0 +1,328 @@
+@using BSC.Shared
+@model (IReadOnlyList<BSC.Domain.Scorecard.EvidenceDocument> Documents, IReadOnlyList<BSC.Domain.Scorecard.DocumentRetentionPolicy> Policies)
+@inject BSC.Web.Localization.IBscUiLocalizer L
+@{
+    ViewData["Title"] = "Evidence & Document Control";
+    var jsonOpts = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+    var documentsJson = System.Text.Json.JsonSerializer.Serialize(Model.Documents.Select(d => new
+    {
+        id = d.Id, kpiRecordId = d.KpiPerformanceRecordId, fileName = d.FileName, contentType = d.ContentType,
+        sizeBytes = d.FileSizeBytes, version = d.VersionNumber, status = d.DocumentStatus.ToString(),
+        accessLevel = d.AccessLevel.ToString(), legalHold = d.LegalHold, uploadedBy = d.UploadedBy,
+        uploadedAtUtc = d.CreationDateUtc, checksum = d.ChecksumSha256, category = d.DocumentCategory
+    }), jsonOpts);
+    var policiesJson = System.Text.Json.JsonSerializer.Serialize(Model.Policies.Select(p => new
+    {
+        id = p.Id, name = p.PolicyName, category = p.AppliesToCategory, months = p.RetentionMonths,
+        action = p.DisposalAction, legalApproval = p.RequiresLegalApprovalToDispose
+    }), jsonOpts);
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">Evidence &amp; Document Control</h1>
+        <p class="bsc-page-subtitle">Enterprise document management: versioned evidence with SHA-256 checksums, check-in/check-out, retention and legal hold, download auditing, SoD rules, and access reviews.</p>
+    </div>
+    <div class="bsc-toolbar-actions">
+        <permission-guard require-permission="@BscPermissions.EvidenceUpload">
+            <button type="button" id="btnUpload" class="bsc-btn bsc-btn-primary">+ Register Document</button>
+        </permission-guard>
+    </div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <h2 style="margin:0;font-size:16px;">Controlled Evidence (@Model.Documents.Count)</h2>
+        <button type="button" id="btnRefresh" class="bsc-btn bsc-btn-secondary">Refresh</button>
+    </div>
+    <div id="documentsGrid"></div>
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;" class="dc-two-col">
+    <div class="bsc-grid-card">
+        <h2 style="margin:0 0 8px;font-size:16px;">Retention Policies (@Model.Policies.Count)</h2>
+        <div id="policiesGrid" data-policies="@policiesJson"></div>
+        <permission-guard require-permission="@BscPermissions.EvidenceControl">
+            <button type="button" id="btnAddPolicy" class="bsc-btn bsc-btn-dark" style="margin-top:10px;">+ New Retention Policy</button>
+        </permission-guard>
+    </div>
+    <div class="bsc-grid-card">
+        <h2 style="margin:0 0 8px;font-size:16px;">Segregation-of-Duties Check &amp; Access Reviews</h2>
+        <p style="font-size:12px;color:#64748b;">Check a permission set against active SoD rules (comma-separated), and record periodic access review decisions.</p>
+        <div style="display:flex;gap:8px;margin-bottom:10px;">
+            <input id="sodInput" placeholder="KpiTracking.Create,KpiTracking.Approve" style="flex:1;padding:8px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;" />
+            <button type="button" id="btnSodCheck" class="bsc-btn bsc-btn-secondary">Check SoD</button>
+        </div>
+        <div id="sodResult"></div>
+        <div id="reviewsGrid" style="margin-top:12px;"></div>
+        <permission-guard require-permission="@BscPermissions.EvidenceAccessReview">
+            <button type="button" id="btnAddReview" class="bsc-btn bsc-btn-dark" style="margin-top:10px;">+ New Access Review</button>
+        </permission-guard>
+    </div>
+</div>
+
+<div id="documentPopup"></div>
+
+<style> .dc-two-col { grid-template-columns: 1fr 1fr; } @@media (max-width: 900px) { .dc-two-col { grid-template-columns: 1fr; } } </style>
+
+@section Scripts {
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script>
+        (function () {
+            const urls = {
+                list: '@Url.Action("ListJson", "DocumentControl", new { area = "Configuration" })',
+                versions: '@Url.Action("VersionsJson", "DocumentControl", new { area = "Configuration" })',
+                accessLog: '@Url.Action("AccessLogJson", "DocumentControl", new { area = "Configuration" })',
+                upload: '@Url.Action("UploadJson", "DocumentControl", new { area = "Configuration" })',
+                newVersion: '@Url.Action("NewVersionJson", "DocumentControl", new { area = "Configuration" })',
+                checkOut: '@Url.Action("CheckOutJson", "DocumentControl", new { area = "Configuration" })',
+                checkIn: '@Url.Action("CheckInJson", "DocumentControl", new { area = "Configuration" })',
+                legalHold: '@Url.Action("LegalHoldJson", "DocumentControl", new { area = "Configuration" })',
+                dispose: '@Url.Action("DisposeJson", "DocumentControl", new { area = "Configuration" })',
+                download: '@Url.Action("Download", "DocumentControl", new { area = "Configuration" })',
+                createPolicy: '@Url.Action("CreateRetentionPolicyJson", "DocumentControl", new { area = "Configuration" })',
+                sod: '@Url.Action("SoDCheckJson", "DocumentControl", new { area = "Configuration" })',
+                reviews: '@Url.Action("AccessReviewsJson", "DocumentControl", new { area = "Configuration" })',
+                createReview: '@Url.Action("CreateAccessReviewJson", "DocumentControl", new { area = "Configuration" })',
+                recordReview: '@Url.Action("RecordAccessReviewJson", "DocumentControl", new { area = "Configuration" })'
+            };
+            const documents = @Html.Raw(documentsJson);
+
+            const statusColor = { Draft: "#64748b", CheckedIn: "#16a34a", CheckedOut: "#d97706", Superseded: "#64748b", Disposed: "#991b1b", OnHold: "#dc2626" };
+
+            const documentsGrid = $("#documentsGrid").dxDataGrid({
+                dataSource: documents,
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                searchPanel: { visible: true, width: 220 },
+                paging: { pageSize: 10 },
+                columns: [
+                    { dataField: "fileName", caption: "Document" },
+                    { dataField: "version", caption: "Ver", width: 55 },
+                    { dataField: "status", caption: "Status", width: 110, cellTemplate: (el, o) => el.append(`<span style="color:${statusColor[o.value] || '#334155'};font-weight:600;">${o.value}</span>`) },
+                    { dataField: "accessLevel", caption: "Access", width: 100 },
+                    { dataField: "legalHold", caption: "Hold", width: 70, cellTemplate: (el, o) => el.append(o.value ? "⚖" : "") },
+                    { dataField: "uploadedBy", caption: "Owner", width: 100 },
+                    { dataField: "uploadedAtUtc", caption: "Uploaded", dataType: "datetime", width: 140 },
+                    { dataField: "checksum", caption: "SHA-256", width: 120, cellTemplate: (el, o) => el.append(o.value ? `<code title="${o.value}">${o.value.substring(0, 10)}…</code>` : "") },
+                    {
+                        caption: "Actions", width: 330, allowFiltering: false,
+                        cellTemplate: function (el, o) {
+                            const d = o.data;
+                            const buttons = [
+                                { text: "Versions", variant: "view", onClick: () => openVersionsPopup(d) },
+                                { text: "Download", variant: "secondary", permission: "@BscPermissions.EvidenceDownload", onClick: () => window.location.href = urls.download + "?id=" + d.id }
+                            ];
+                            if (d.status === "CheckedIn") {
+                                buttons.push({ text: "Check Out", variant: "edit", permission: "@BscPermissions.EvidenceManageVersions", onClick: async () => {
+                                    const res = await window.bscCrud.request(urls.checkOut + "?id=" + d.id, { method: "POST", uiAction: "Update", uiEntity: "EvidenceDocument" });
+                                    if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                    window.bscCrud.notifySuccess(res.message); reload();
+                                }});
+                            }
+                            if (d.status === "CheckedOut") {
+                                buttons.push({ text: "Check In", variant: "edit", permission: "@BscPermissions.EvidenceManageVersions", onClick: async () => {
+                                    const res = await window.bscCrud.request(urls.checkIn + "?id=" + d.id, { method: "POST", uiAction: "Update", uiEntity: "EvidenceDocument" });
+                                    if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                    window.bscCrud.notifySuccess(res.message); reload();
+                                }});
+                                buttons.push({ text: "New Version", variant: "primary", permission: "@BscPermissions.EvidenceManageVersions", onClick: () => openNewVersionPopup(d) });
+                            }
+                            buttons.push({ text: "Hold", variant: "secondary", permission: "@BscPermissions.EvidenceControl", onClick: async () => {
+                                const res = await window.bscCrud.request(urls.legalHold, { method: "POST", uiAction: "Update", uiEntity: "EvidenceDocument", body: { documentId: d.id, onHold: !d.legalHold } });
+                                if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                window.bscCrud.notifySuccess(res.message); reload();
+                            }});
+                            window.bscCrud.createActionButtons(el, buttons);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            async function reload() {
+                const res = await window.bscCrud.request(urls.list, { method: "GET", showLoading: true });
+                if (!res.ok) { window.bscCrud.notifyError(res.error || "Load failed."); return; }
+                documentsGrid.option("dataSource", Array.isArray(res.data) ? res.data : []);
+            }
+            $("#btnRefresh").on("click", reload);
+
+            function openVersionsPopup(doc) {
+                const popup = $("#documentPopup").dxPopup({
+                    title: `Version History & Access Log — ${doc.fileName}`,
+                    width: 780, height: "auto", visible: true, dragEnabled: false,
+                    contentTemplate: async function () {
+                        const container = $("<div style='max-height:480px;overflow:auto;'>");
+                        const [vRes, aRes] = await Promise.all([
+                            window.bscCrud.request(urls.versions + "?documentId=" + doc.id, { method: "GET", showLoading: true }),
+                            window.bscCrud.request(urls.accessLog + "?documentId=" + doc.id, { method: "GET", showLoading: true })
+                        ]);
+                        const versions = vRes.ok && Array.isArray(vRes.data) ? vRes.data : [];
+                        const logs = aRes.ok && Array.isArray(aRes.data) ? aRes.data : [];
+                        container.append("<h3 style='font-size:14px;margin:0 0 8px;'>Versions</h3>");
+                        if (!versions.length) container.append("<p style='color:#64748b;font-size:12px;'>No versions recorded.</p>");
+                        versions.forEach(v => container.append(`<div style="border-bottom:1px solid #f1f5f9;padding:6px 0;font-size:12px;"><strong>v${v.versionNumber}</strong> ${window.bscCrud.escapeHtml(v.fileName)} · ${v.sizeBytes} bytes · ${v.uploadedBy} · ${new Date(v.uploadedAtUtc).toLocaleString()} ${v.isCurrent ? '<span style="color:#16a34a;font-weight:700;">(current)</span>' : ''}<br/><span style="color:#64748b;">SHA-256 ${window.bscCrud.escapeHtml(v.checksum || '')} — ${window.bscCrud.escapeHtml(v.changeNote || '')}</span></div>`));
+                        container.append("<h3 style='font-size:14px;margin:14px 0 8px;'>Access Log</h3>");
+                        if (!logs.length) container.append("<p style='color:#64748b;font-size:12px;'>No access events recorded.</p>");
+                        logs.forEach(l => container.append(`<div style="border-bottom:1px solid #f1f5f9;padding:5px 0;font-size:12px;">${l.occurredAtUtc ? new Date(l.occurredAtUtc).toLocaleString() : ''} · <strong>${window.bscCrud.escapeHtml(l.action)}</strong> · ${window.bscCrud.escapeHtml(l.actorId)} · ${l.wasAllowed ? 'allowed' : '<span style="color:#dc2626;">denied</span>'}${l.reason ? ' — ' + window.bscCrud.escapeHtml(l.reason) : ''}</div>`));
+                        return container;
+                    }
+                }).dxPopup("instance");
+                popup.show();
+            }
+
+            function openNewVersionPopup(doc) {
+                const formData = { fileName: doc.fileName, storagePath: "", sizeBytes: doc.sizeBytes, checksum: "", changeNote: "" };
+                const popup = $("#documentPopup").dxPopup({
+                    title: `Promote New Version — ${doc.fileName}`, width: 520, height: "auto", visible: true, dragEnabled: false,
+                    contentTemplate: function () {
+                        const form = $("<div>").dxForm({
+                            formData: formData, colCount: 1,
+                            items: [
+                                { dataField: "fileName", label: { text: "File Name" } },
+                                { dataField: "storagePath", label: { text: "Server Storage Path" } },
+                                { dataField: "sizeBytes", label: { text: "Size (bytes)" }, editorType: "dxNumberBox" },
+                                { dataField: "checksum", label: { text: "SHA-256 Checksum" } },
+                                { dataField: "changeNote", label: { text: "Change Note" }, editorType: "dxTextArea" }
+                            ]
+                        });
+                        const btn = $("<div style='margin-top:12px;text-align:right;'>").dxButton({
+                            text: "Promote Version", type: "success",
+                            onClick: async function () {
+                                const d = form.dxForm("instance").option("formData");
+                                const res = await window.bscCrud.request(urls.newVersion, {
+                                    method: "POST", uiAction: "Update", uiEntity: "EvidenceDocument",
+                                    body: { documentId: doc.id, fileName: d.fileName, contentType: doc.contentType, storagePath: d.storagePath, sizeBytes: d.sizeBytes, checksumSha256: d.checksum, changeNote: d.changeNote || null }
+                                });
+                                if (!res.ok) { window.bscCrud.notifyError(res.error || "Version promotion failed."); return; }
+                                window.bscCrud.notifySuccess(res.message);
+                                $("#documentPopup").dxPopup("instance").hide(); reload();
+                            }
+                        });
+                        return $("<div>").append(form, btn);
+                    }
+                }).dxPopup("instance");
+                popup.show();
+            }
+
+            $("#btnUpload").on("click", function () {
+                const formData = { kpiPerformanceRecordId: null, fileName: "", contentType: "application/pdf", storagePath: "", sizeBytes: null, checksumSha256: "", accessLevel: 2, documentCategory: "" };
+                const popup = $("#documentPopup").dxPopup({
+                    title: "Register Controlled Document", width: 540, height: "auto", visible: true, dragEnabled: false,
+                    contentTemplate: function () {
+                        const form = $("<div>").dxForm({
+                            formData: formData, colCount: 2,
+                            items: [
+                                { dataField: "kpiPerformanceRecordId", label: { text: "KPI Record Id" }, editorType: "dxNumberBox" },
+                                { dataField: "documentCategory", label: { text: "Category" } },
+                                { dataField: "fileName", label: { text: "File Name" }, colSpan: 2 },
+                                { dataField: "contentType", label: { text: "Content Type" } },
+                                { dataField: "storagePath", label: { text: "Server Storage Path" } },
+                                { dataField: "sizeBytes", label: { text: "Size (bytes)" }, editorType: "dxNumberBox" },
+                                { dataField: "checksumSha256", label: { text: "SHA-256" } },
+                                { dataField: "accessLevel", label: { text: "Access Level" }, editorType: "dxSelectBox", editorOptions: { dataSource: [{ id: 1, name: "OwnerOnly" }, { id: 2, name: "OrgUnit" }, { id: 3, name: "Enterprise" }], valueExpr: "id", displayExpr: "name" } }
+                            ]
+                        });
+                        const btn = $("<div style='margin-top:12px;text-align:right;'>").dxButton({
+                            text: "Register", type: "success",
+                            onClick: async function () {
+                                const f = form.dxForm("instance");
+                                if (!f.validate().isValid) return;
+                                const d = f.option("formData");
+                                const res = await window.bscCrud.request(urls.upload, {
+                                    method: "POST", uiAction: "Upload", uiEntity: "EvidenceDocument",
+                                    body: { kpiPerformanceRecordId: d.kpiPerformanceRecordId, fileName: d.fileName, contentType: d.contentType, storagePath: d.storagePath, sizeBytes: d.sizeBytes, checksumSha256: d.checksumSha256 || null, accessLevel: d.accessLevel, documentCategory: d.documentCategory || null }
+                                });
+                                if (!res.ok) { window.bscCrud.notifyError(res.error || "Registration failed."); return; }
+                                window.bscCrud.notifySuccess(res.message);
+                                $("#documentPopup").dxPopup("instance").hide(); reload();
+                            }
+                        });
+                        return $("<div>").append(form, btn);
+                    }
+                }).dxPopup("instance");
+                popup.show();
+            });
+
+            // Retention policies grid
+            $("#policiesGrid").dxDataGrid({
+                dataSource: JSON.parse(document.getElementById("policiesGrid").dataset.policies),
+                showBorders: true, columnAutoWidth: true, paging: { pageSize: 6 },
+                columns: [
+                    { dataField: "name", caption: "Policy" },
+                    { dataField: "category", caption: "Category" },
+                    { dataField: "months", caption: "Retention (months)", width: 140 },
+                    { dataField: "action", caption: "Disposal", width: 90 },
+                    { dataField: "legalApproval", caption: "Legal Approval", width: 120, cellTemplate: (el, o) => el.append(o.value ? "Yes" : "No") }
+                ]
+            }).dxDataGrid("instance");
+
+            $("#btnAddPolicy").on("click", function () {
+                const name = prompt("Policy name:", "");
+                if (!name) return;
+                const category = prompt("Applies to category (optional):", "") || null;
+                const months = parseInt(prompt("Retention months:", "84"), 10);
+                const action = prompt("Disposal action (Archive/Delete/Review):", "Archive") || "Archive";
+                const legal = confirm("Requires legal approval to dispose?");
+                const popup = $("#documentPopup").dxPopup({ title: "Confirm", visible: false });
+                $.post(urls.createPolicy, { __RequestVerificationToken: window.bscCrud.getAntiForgeryToken(), policyName: name, appliesToCategory: category, retentionMonths: months, disposalAction: action, requiresLegalApproval: legal })
+                    .done(function () { window.bscCrud.notifySuccess("Retention policy created."); location.reload(); })
+                    .fail(function (xhr) { window.bscCrud.notifyError("Policy creation failed."); });
+            });
+
+            // SoD check
+            $("#btnSodCheck").on("click", async function () {
+                const perms = $("#sodInput").val().trim();
+                if (!perms) { window.bscCrud.notifyError("Enter comma-separated permissions."); return; }
+                const res = await window.bscCrud.request(urls.sod + "?permissions=" + encodeURIComponent(perms), { method: "GET", showLoading: true });
+                if (!res.ok) { $("#sodResult").html("<span style='color:#dc2626;font-size:12px;'>SoD check failed.</span>"); return; }
+                const conflicts = Array.isArray(res.data) ? res.data : [];
+                if (!conflicts.length) $("#sodResult").html("<div style='color:#16a34a;font-size:12px;'>✔ No segregation-of-duties conflicts detected.</div>");
+                else {
+                    let html = `<div style='color:#dc2626;font-size:12px;font-weight:700;'>${conflicts.length} conflict(s):</div>`;
+                    conflicts.forEach(c => html += `<div style='font-size:12px;padding:4px 0;border-bottom:1px solid #f1f5f9;'>${window.bscCrud.escapeHtml(c.permissionKeyA)} ↔ ${window.bscCrud.escapeHtml(c.permissionKeyB)} — <strong>${window.bscCrud.escapeHtml(c.severity)}</strong>${c.description ? ' · ' + window.bscCrud.escapeHtml(c.description) : ''}</div>`);
+                    $("#sodResult").html(html);
+                }
+            });
+
+            // Access reviews
+            async function loadReviews() {
+                const res = await window.bscCrud.request(urls.reviews, { method: "GET", showLoading: false });
+                const reviews = res.ok && Array.isArray(res.data) ? res.data : [];
+                $("#reviewsGrid").dxDataGrid({
+                    dataSource: reviews,
+                    showBorders: true, columnAutoWidth: true, paging: { pageSize: 5 },
+                    columns: [
+                        { dataField: "campaign", caption: "Campaign" },
+                        { dataField: "subjectUserName", caption: "User" },
+                        { dataField: "decision", caption: "Decision", width: 100 },
+                        { dataField: "reviewedAtUtc", caption: "Reviewed", dataType: "datetime", width: 140, cellTemplate: (el, o) => el.append(o.value ? new Date(o.value).toLocaleDateString() : "—") }
+                    ]
+                }).dxDataGrid("instance");
+            }
+            $("#btnAddReview").on("click", async function () {
+                const campaign = prompt("Review campaign name:", "Q3-Access-Certification");
+                if (!campaign) return;
+                const subjectUserId = prompt("User id to review:", "");
+                if (!subjectUserId) return;
+                const rolesCsv = prompt("User roles (CSV):", "") || "";
+                const res = await window.bscCrud.request(urls.createReview, { method: "POST", uiAction: "Create", uiEntity: "UserAccessReviewRecord", body: { campaign: campaign, subjectUserId: subjectUserId, subjectUserName: subjectUserId, scopeSummary: "All permissions", rolesCsv: rolesCsv } });
+                if (!res.ok) { window.bscCrud.notifyError(res.error || "Failed."); return; }
+                window.bscCrud.notifySuccess(res.message);
+                const decision = prompt("Decision (Confirmed/Modified/Revoked):", "Confirmed");
+                const justification = decision !== "Confirmed" ? prompt("Justification (required):", "") : null;
+                if (decision) {
+                    const res2 = await window.bscCrud.request(urls.recordReview, { method: "POST", uiAction: "Update", uiEntity: "UserAccessReviewRecord", body: { reviewId: res.id, decision: decision, justification: justification } });
+                    if (!res2.ok) window.bscCrud.notifyError(res2.error || "Decision failed.");
+                    else window.bscCrud.notifySuccess(res2.message);
+                }
+                loadReviews();
+            });
+            loadReviews();
+        })();
+    </script>
+}

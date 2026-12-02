@@ -1,0 +1,249 @@
+@using BSC.Application.Cascading
+@model CascadingTreeOverviewDto
+@{
+    ViewData["Title"] = L.T("NavCascading");
+    var orgUnits = ViewBag.OrgUnits as IReadOnlyList<BSC.Domain.Organization.OrgUnit> ?? [];
+    var objectives = ViewBag.Objectives as IReadOnlyList<BSC.Domain.Scorecard.StrategicObjective> ?? [];
+    var kpis = ViewBag.Kpis as IReadOnlyList<BSC.Domain.Scorecard.KpiDefinition> ?? [];
+    var gapReport = ViewBag.GapReport as StrategicGapReportDto;
+    var reverseTrace = ViewBag.ReverseTrace as ReverseTraceabilityDto;
+    long? traceKpiId = ViewBag.TraceKpiId as long?;
+}
+
+<div class="card">
+    <h1 style="margin:0 0 6px;font-size:20px;">@L.T("NavCascading") — 4-Perspective &amp; 8-Level Cascading</h1>
+    <p style="margin:0;color:#64748b;font-size:13px;">
+        Overall Alignment Coverage: <strong>@Model.AlignmentCoveragePercent.ToString("F1")%</strong> |
+        Total Objectives: <strong>@Model.TotalObjectives</strong> |
+        Orphaned Objectives: <strong style="color:#dc2626;">@Model.OrphanedObjectivesCount</strong> |
+        Missing Targets: <strong style="color:#d97706;">@Model.MissingTargetKpisCount</strong>
+    </p>
+</div>
+
+<div class="grid-4">
+    @foreach (var p in Model.ByPerspective)
+    {
+        <div class="card">
+            <div style="font-size:12px;color:#64748b;font-weight:700;">@L.Perspective(p.Perspective)</div>
+            <div style="font-size:24px;font-weight:700;margin:4px 0;">@p.CoveragePercent.ToString("F1")% Aligned</div>
+            <div style="font-size:12px;color:#475569;">
+                Total: @p.TotalObjectives | Aligned: @p.AlignedObjectives | Unaligned: <strong style="color:@(p.UnalignedObjectives > 0 ? "#dc2626" : "#16a34a");">@p.UnalignedObjectives</strong>
+            </div>
+            <div style="font-size:12px;color:#2563eb;margin-top:4px;">Avg Score: <strong>@p.AverageAchievementPercent.ToString("F1")%</strong></div>
+        </div>
+    }
+</div>
+
+@if (gapReport is not null)
+{
+    <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px;">
+            <h2 style="margin:0;font-size:16px;">Strategic Gap &amp; Orphan Detection</h2>
+            <span class="badge @(gapReport.PerspectiveWeightsBalanced ? "badge-ok" : "badge-off")">
+                Perspective Balance: @gapReport.PerspectiveWeightSum.ToString("F1")% / 100%
+            </span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;font-size:12px;">
+            <div>
+                <div style="font-weight:700;color:#475569;margin-bottom:4px;">Unaligned Lower-Tier Objectives (@gapReport.UnalignedObjectivesCount)</div>
+                @if (gapReport.UnalignedObjectives.Count == 0)
+                {
+                    <div style="color:#16a34a;">All lower-tier objectives are linked upward.</div>
+                }
+                else
+                {
+                    <ul style="margin:0;padding-left:18px;color:#991b1b;">
+                        @foreach (var item in gapReport.UnalignedObjectives) { <li>@item</li> }
+                    </ul>
+                }
+            </div>
+            <div>
+                <div style="font-weight:700;color:#475569;margin-bottom:4px;">Orphan KPIs (@gapReport.OrphanKpisCount)</div>
+                @if (gapReport.OrphanKpis.Count == 0)
+                {
+                    <div style="color:#16a34a;">All KPIs belong to active objectives.</div>
+                }
+                else
+                {
+                    <ul style="margin:0;padding-left:18px;color:#991b1b;">
+                        @foreach (var item in gapReport.OrphanKpis) { <li>@item</li> }
+                    </ul>
+                }
+            </div>
+            <div>
+                <div style="font-weight:700;color:#475569;margin-bottom:4px;">Missing Quarterly/Annual Targets (@gapReport.MissingQuarterlyTargetsCount)</div>
+                @if (gapReport.MissingTargetAlerts.Count == 0)
+                {
+                    <div style="color:#16a34a;">All KPIs have targets assigned.</div>
+                }
+                else
+                {
+                    <ul style="margin:0;padding-left:18px;color:#92400e;">
+                        @foreach (var item in gapReport.MissingTargetAlerts) { <li>@item</li> }
+                    </ul>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+<div class="card">
+    <form method="get" style="display:flex;gap:12px;flex-wrap:wrap;align-items:end;">
+        <div>
+            <label style="display:block;font-size:12px;color:#475569;">Perspective</label>
+            <select name="perspective" style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;">
+                <option value="">All 4 Perspectives</option>
+                @foreach (var p in Enum.GetValues<BSC.Shared.PerspectiveKind>())
+                {
+                    <option value="@p" selected="@(ViewBag.SelectedPerspective?.Equals(p) == true)">@L.Perspective(p)</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label style="display:block;font-size:12px;color:#475569;">Org Unit</label>
+            <select name="orgUnitId" style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;">
+                <option value="">All Org Units</option>
+                @foreach (var u in orgUnits)
+                {
+                    <option value="@u.Id" selected="@(ViewBag.SelectedOrgUnitId?.Equals(u.Id) == true)">@u.Name (@u.HierarchyLevel)</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label style="display:block;font-size:12px;color:#475569;">Branch Filter</label>
+            <select name="branchesOnly" style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;">
+                <option value="false">All 8 Hierarchy Tiers</option>
+                <option value="true" selected="@(ViewBag.BranchesOnly == true)">Branch Offices Only</option>
+            </select>
+        </div>
+        <div>
+            <label style="display:block;font-size:12px;color:#475569;">Reverse Trace KPI</label>
+            <select name="traceKpiId" style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var k in kpis)
+                {
+                    <option value="@k.Id" selected="@(traceKpiId == k.Id)">@k.Code — @(k.NameAm ?? k.Name)</option>
+                }
+            </select>
+        </div>
+        <button type="submit" style="padding:8px 16px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Filter &amp; Trace</button>
+    </form>
+
+    @if (reverseTrace is not null)
+    {
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0;">
+            <div style="font-size:13px;font-weight:700;margin-bottom:8px;">
+                Reverse Traceability: @reverseTrace.KpiCode — @reverseTrace.KpiName
+                <span class="badge @(reverseTrace.ReachesCorporateObjective ? "badge-ok" : "badge-off")" style="margin-left:8px;">
+                    @(reverseTrace.ReachesCorporateObjective ? "Connected to Corporate Goal" : "Disconnected")
+                </span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                @for (int i = 0; i < reverseTrace.ChainFromLeafToCorporate.Count; i++)
+                {
+                    var hop = reverseTrace.ChainFromLeafToCorporate[i];
+                    <div style="padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;font-size:12px;">
+                        <strong>@hop.Code</strong> (@hop.HierarchyLevel) — @(hop.TitleAm ?? hop.Title)
+                    </div>
+                    @if (i < reverseTrace.ChainFromLeafToCorporate.Count - 1)
+                    {
+                        <span style="color:#64748b;font-weight:700;">↑</span>
+                    }
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@if (Model.PendingApprovals.Count > 0)
+{
+    <div class="card">
+        <h2 style="margin:0 0 10px;font-size:16px;">Pending Cascade Approvals (@Model.PendingApprovals.Count)</h2>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;">
+            <thead>
+                <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                    <th style="padding:6px;">Perspective</th>
+                    <th>Parent Objective</th>
+                    <th>Child Objective</th>
+                    <th>Contribution %</th>
+                    <th>Decision</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var l in Model.PendingApprovals)
+                {
+                    <tr style="border-bottom:1px solid #f1f5f9;">
+                        <td style="padding:6px;">@l.Perspective</td>
+                        <td>@l.ParentCode — @l.ParentTitle</td>
+                        <td>@l.ChildCode — @l.ChildTitle</td>
+                        <td>@l.ContributionWeightPercent.ToString("F1")%</td>
+                        <td style="display:flex;gap:6px;padding:6px 0;">
+                            <form asp-action="ReviewCascadeLink" method="post" style="display:inline;">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="LinkId" value="@l.Id" />
+                                <input type="hidden" name="Approve" value="true" />
+                                <button type="submit" style="padding:4px 8px;background:#16a34a;color:#fff;border:none;border-radius:4px;cursor:pointer;">Approve</button>
+                            </form>
+                            <form asp-action="ReviewCascadeLink" method="post" style="display:inline;">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="LinkId" value="@l.Id" />
+                                <input type="hidden" name="Approve" value="false" />
+                                <input type="hidden" name="Comments" value="Rejected alignment weight or tier." />
+                                <button type="submit" style="padding:4px 8px;background:#dc2626;color:#fff;border:none;border-radius:4px;cursor:pointer;">Reject</button>
+                            </form>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<div class="grid-4" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));">
+    <div class="card">
+        <h3 style="margin:0 0 10px;font-size:15px;">Cascade Objective (Same-Perspective &amp; Cycle Guarded)</h3>
+        <form asp-action="CascadeObjective" method="post" style="display:flex;flex-direction:column;gap:8px;">
+            @Html.AntiForgeryToken()
+            <select name="ParentObjectiveId" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var o in objectives) { <option value="@o.Id">Parent: [@o.Perspective | @o.HierarchyLevel] @o.Code — @o.Title</option> }
+            </select>
+            <select name="ChildObjectiveId" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var o in objectives) { <option value="@o.Id">Child: [@o.Perspective | @o.HierarchyLevel] @o.Code — @o.Title</option> }
+            </select>
+            <input type="number" step="0.5" name="ContributionWeightPercent" value="100" placeholder="Contribution Weight %" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <input type="text" name="AlignmentNotes" placeholder="Alignment rationale" style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <button type="submit" style="padding:8px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Create Cascade Link</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <h3 style="margin:0 0 10px;font-size:15px;">Cascade KPI with Customized Child Target</h3>
+        <form asp-action="CascadeKpi" method="post" style="display:flex;flex-direction:column;gap:8px;">
+            @Html.AntiForgeryToken()
+            <select name="ParentKpiId" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var k in kpis) { <option value="@k.Id">Parent KPI: @k.Code — @k.Name (Target: @k.AnnualTargetValue)</option> }
+            </select>
+            <input type="text" name="ChildCode" placeholder="Child KPI Code (e.g. BR-KPI-01)" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <select name="ChildObjectiveId" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var o in objectives) { <option value="@o.Id">Child Obj: [@o.HierarchyLevel] @o.Code — @o.Title</option> }
+            </select>
+            <select name="ChildOrgUnitId" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var u in orgUnits) { <option value="@u.Id">@u.Name (@u.HierarchyLevel)</option> }
+            </select>
+            <select name="ChildLevel" style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var lvl in Enum.GetValues<BSC.Shared.OrgHierarchyLevel>()) { <option value="@lvl">@lvl</option> }
+            </select>
+            <input type="number" step="0.01" name="CustomizedTarget" placeholder="Customized Child Target" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <input type="number" step="0.5" name="WeightPercent" value="25" placeholder="Child KPI Weight %" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <input type="text" name="OwnerEmployeeId" placeholder="Child Owner EmployeeId" style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <button type="submit" style="padding:8px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;">Cascade KPI</button>
+        </form>
+    </div>
+</div>
+
+<div class="card">
+    <h2 style="margin:0 0 10px;font-size:16px;">Interactive Multi-Tier Alignment Hierarchy</h2>
+    @foreach (var root in Model.Roots)
+    {
+        <partial name="_CascadingTreeNode" model="root" />
+    }
+</div>

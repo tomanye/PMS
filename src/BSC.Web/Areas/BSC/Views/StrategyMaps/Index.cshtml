@@ -1,0 +1,415 @@
+@using System.Text.Json
+@using BSC.Shared
+@{
+    ViewData["Title"] = "Strategy Maps";
+    var units = ViewBag.OrgUnits as IReadOnlyList<BSC.Domain.Organization.OrgUnit> ?? [];
+    var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+    var unitsJson = JsonSerializer.Serialize(units.Select(u => new
+    {
+        id = u.Id,
+        label = $"{u.Code} — {u.Name} ({u.HierarchyLevel})",
+        costCenter = u.CostCenter,
+        level = (int)u.HierarchyLevel
+    }), jsonOpts);
+
+    var levelsJson = JsonSerializer.Serialize(Enum.GetValues<OrgHierarchyLevel>().Select(v => new
+    {
+        id = (int)v,
+        name = v.ToString()
+    }), jsonOpts);
+
+    var periodsJson = JsonSerializer.Serialize(Enum.GetValues<SemiAnnualPeriod>().Select(v => new
+    {
+        id = (int)v,
+        name = v == SemiAnnualPeriod.First ? "H1 (ሐምሌ–ታኅሣሥ / Jul–Dec)" : "H2 (ጥር–ሰኔ / Jan–Jun)"
+    }), jsonOpts);
+
+    var statusesJson = JsonSerializer.Serialize(Enum.GetValues<PlanWorkflowStatus>().Select(v => new
+    {
+        id = (int)v,
+        name = v.ToString()
+    }), jsonOpts);
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">Enterprise &amp; Unit Strategy Maps</h1>
+        <p class="bsc-page-subtitle">Manage bilingual 4-perspective Strategy Maps, fiscal year blueprints, and cause-and-effect alignment across all organizational tiers.</p>
+    </div>
+    <div class="bsc-toolbar-actions">
+        <a asp-action="Designer" class="bsc-btn bsc-btn-secondary">Open Visual Designer</a>
+        <permission-guard require-permission="@BscPermissions.StrategyMapsCreate">
+            <button type="button" id="btnAddStrategyMap" class="bsc-btn bsc-btn-primary">+ New Strategy Map</button>
+        </permission-guard>
+    </div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <div class="bsc-filter-group">
+            <label style="font-size:12px;font-weight:600;color:#475569;display:flex;align-items:center;gap:6px;">
+                <input type="checkbox" id="chkIncludeArchivedMaps" />
+                <span>Include Archived Maps</span>
+            </label>
+        </div>
+        <div class="bsc-filter-group">
+            <button type="button" id="btnRefreshMaps" class="bsc-btn bsc-btn-secondary">Refresh Grid</button>
+        </div>
+    </div>
+    <div id="strategyMapsGrid"></div>
+</div>
+
+@section Scripts {
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script src="~/js/bsc-crud.js"></script>
+    <script>
+        (function () {
+            const orgUnits = @Html.Raw(unitsJson);
+            const levels = @Html.Raw(levelsJson);
+            const semiPeriods = @Html.Raw(periodsJson);
+            const planStatuses = @Html.Raw(statusesJson);
+
+            const urls = {
+                list: "@Url.Action("ListJson", "StrategyMaps", new { area = "BSC" })",
+                get: "@Url.Action("GetJson", "StrategyMaps", new { area = "BSC" })",
+                create: "@Url.Action("CreateJson", "StrategyMaps", new { area = "BSC" })",
+                update: "@Url.Action("UpdateJson", "StrategyMaps", new { area = "BSC" })",
+                archive: "@Url.Action("ArchiveJson", "StrategyMaps", new { area = "BSC" })",
+                restore: "@Url.Action("RestoreJson", "StrategyMaps", new { area = "BSC" })",
+                del: "@Url.Action("DeleteJson", "StrategyMaps", new { area = "BSC" })",
+                designer: "@Url.Action("Designer", "StrategyMaps", new { area = "BSC" })"
+            };
+
+            const levelNames = {};
+            levels.forEach(l => { levelNames[l.id] = l.name; });
+            const planStatusNames = {};
+            planStatuses.forEach(s => { planStatusNames[s.id] = s.name; });
+
+            let includeArchived = false;
+
+            const store = window.bscCrud.createDataStore({
+                key: "id",
+                listUrl: () => `${urls.list}?includeArchived=${includeArchived}`
+            });
+
+            const grid = $("#strategyMapsGrid").dxDataGrid({
+                dataSource: store,
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                wordWrapEnabled: true,
+                searchPanel: { visible: true, width: 260, placeholder: "Search code, title, theme..." },
+                filterRow: { visible: true },
+                headerFilter: { visible: true },
+                paging: { pageSize: 15 },
+                pager: { showPageSizeSelector: true, allowedPageSizes: [10, 15, 30, 50], showInfo: true },
+                columns: [
+                    { dataField: "mapCode", caption: "Map Code", width: 125, sortOrder: "asc" },
+                    {
+                        dataField: "title",
+                        caption: "Title & Primary Theme",
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            $("<div>").css("fontWeight", "600").text(d.title || "").appendTo(el);
+                            $("<div>").css({ fontSize: "12px", color: "#64748b" }).text(d.primaryTheme || "").appendTo(el);
+                        }
+                    },
+                    { dataField: "orgUnitName", caption: "Organizational Unit" },
+                    {
+                        dataField: "hierarchyLevel",
+                        caption: "Tier",
+                        width: 120,
+                        lookup: { dataSource: levels, valueExpr: "id", displayExpr: "name" }
+                    },
+                    { dataField: "fiscalYearLabel", caption: "Fiscal Year", width: 115 },
+                    { dataField: "objectiveCount", caption: "Objectives", width: 95, dataType: "number" },
+                    { dataField: "causeLinkCount", caption: "Cause Links", width: 100, dataType: "number" },
+                    {
+                        dataField: "coversAllFourPerspectives",
+                        caption: "4-Perspective",
+                        width: 130,
+                        cellTemplate: function (el, opts) {
+                            const ok = !!opts.data.coversAllFourPerspectives;
+                            window.bscCrud.renderBadge(el, ok ? "Complete (4/4)" : "Partial", ok ? "badge-ok" : "badge-risk");
+                        }
+                    },
+                    {
+                        dataField: "isActiveBlueprint",
+                        caption: "Status",
+                        width: 110,
+                        cellTemplate: function (el, opts) {
+                            const active = !!opts.data.isActiveBlueprint;
+                            window.bscCrud.renderBadge(el, active ? "Active" : "Inactive", active ? "badge-good" : "badge-archived");
+                        }
+                    },
+                    {
+                        caption: "Actions",
+                        width: 280,
+                        allowFiltering: false,
+                        allowSorting: false,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                {
+                                    text: "Designer",
+                                    variant: "view",
+                                    permission: "@BscPermissions.StrategyMapsRead",
+                                    onClick: () => { window.location.href = `${urls.designer}?id=${d.id}`; }
+                                },
+                                {
+                                    text: "View",
+                                    variant: "view",
+                                    permission: "@BscPermissions.StrategyMapsRead",
+                                    onClick: () => openViewModal(d.id)
+                                },
+                                {
+                                    text: "Edit",
+                                    variant: "edit",
+                                    permission: "@BscPermissions.StrategyMapsUpdate",
+                                    onClick: () => openEditModal(d.id)
+                                },
+                                {
+                                    text: d.isActiveBlueprint ? "Archive" : "Restore",
+                                    variant: d.isActiveBlueprint ? "warn" : "success",
+                                    permission: "@BscPermissions.StrategyMapsDelete",
+                                    onClick: () => toggleArchive(d)
+                                },
+                                {
+                                    text: "Delete",
+                                    variant: "danger",
+                                    permission: "@BscPermissions.StrategyMapsDelete",
+                                    onClick: () => deleteMap(d)
+                                }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            function openCreateModal() {
+                const defaultUnit = orgUnits[0] || { id: 1, costCenter: "CORP01", level: 1 };
+                window.bscCrud.openFormModal({
+                    title: "Create Strategy Map",
+                    subtitle: "Define organizational blueprint, theme, vision, and mission.",
+                    saveUrl: urls.create,
+                    submitText: "Create Strategy Map",
+                    formData: {
+                        mapCode: "",
+                        title: "",
+                        primaryTheme: "",
+                        orgUnitId: defaultUnit.id,
+                        costCenter: defaultUnit.costCenter || "CORP01",
+                        hierarchyLevel: defaultUnit.level || 1,
+                        period: 1,
+                        ownerEmployeeId: "",
+                        visionStatement: "",
+                        missionStatement: ""
+                    },
+                    onFieldDataChanged: function (e) {
+                        if (e.dataField === "orgUnitId") {
+                            const unit = orgUnits.find(u => u.id === e.value);
+                            if (unit) {
+                                e.component.updateData("costCenter", unit.costCenter);
+                                e.component.updateData("hierarchyLevel", unit.level);
+                            }
+                        }
+                    },
+                    items: [
+                        { dataField: "mapCode", label: { text: "Map Code" }, isRequired: true, editorOptions: { placeholder: "e.g. ENT-FY26" }, validationRules: [{ type: "required" }, { type: "stringLength", max: 32 }] },
+                        { dataField: "title", label: { text: "Strategy Map Title" }, isRequired: true, validationRules: [{ type: "required" }, { type: "stringLength", max: 200 }] },
+                        { dataField: "primaryTheme", label: { text: "Primary Strategic Theme" }, isRequired: true, validationRules: [{ type: "required" }, { type: "stringLength", max: 200 }] },
+                        {
+                            dataField: "orgUnitId",
+                            label: { text: "Organizational Unit" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: orgUnits, valueExpr: "id", displayExpr: "label", searchEnabled: true },
+                            validationRules: [{ type: "required" }]
+                        },
+                        { dataField: "costCenter", label: { text: "Cost Center" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        {
+                            dataField: "hierarchyLevel",
+                            label: { text: "Hierarchy Tier" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: levels, valueExpr: "id", displayExpr: "name" }
+                        },
+                        {
+                            dataField: "period",
+                            label: { text: "Semi-Annual Period" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: semiPeriods, valueExpr: "id", displayExpr: "name" }
+                        },
+                        { dataField: "ownerEmployeeId", label: { text: "Owner Employee ID" }, editorOptions: { placeholder: "e.g. 00001001" } },
+                        { dataField: "visionStatement", colSpan: 2, label: { text: "Vision Statement" }, isRequired: true, editorType: "dxTextArea", editorOptions: { minHeight: 70 }, validationRules: [{ type: "required" }, { type: "stringLength", max: 1000 }] },
+                        { dataField: "missionStatement", colSpan: 2, label: { text: "Mission Statement" }, isRequired: true, editorType: "dxTextArea", editorOptions: { minHeight: 70 }, validationRules: [{ type: "required" }, { type: "stringLength", max: 1000 }] }
+                    ],
+                    onSaved: () => grid.refresh()
+                });
+            }
+
+            async function openViewModal(id) {
+                const res = await window.bscCrud.request(`${urls.get}?id=${id}`, { loadingMessage: "Loading Strategy Map..." });
+                if (!res.ok) return;
+                const d = res.data;
+                window.bscCrud.openDetailModal({
+                    title: `${d.mapCode} — ${d.title}`,
+                    subtitle: d.titleAm || d.primaryTheme,
+                    sections: [
+                        {
+                            title: "Blueprint Overview",
+                            fields: [
+                                { label: "Map Code", value: d.mapCode },
+                                { label: "Organizational Unit", value: d.orgUnitName },
+                                { label: "Hierarchy Tier", value: levelNames[d.hierarchyLevel] || d.hierarchyLevel },
+                                { label: "Cost Center", value: d.costCenter },
+                                { label: "Fiscal / Ethiopian Year", value: `${d.fiscalYearLabel} (${d.ethiopianYearLabel || "—"})` },
+                                { label: "Workflow Status", value: planStatusNames[d.planStatus] || d.planStatus, badgeClass: "badge-good" },
+                                { label: "Blueprint State", value: d.isArchived ? "Archived" : (d.isActiveBlueprint ? "Active Blueprint" : "Inactive"), badgeClass: d.isActiveBlueprint && !d.isArchived ? "badge-ok" : "badge-risk" },
+                                { label: "Owner Employee ID", value: d.ownerEmployeeId },
+                                { label: "Objectives / Cause Links", value: `${d.objectiveCount} objectives / ${d.causeLinkCount} links` },
+                                { label: "4-Perspective Coverage", value: d.coversAllFourPerspectives ? "Complete (4/4)" : "Partial", badgeClass: d.coversAllFourPerspectives ? "badge-ok" : "badge-risk" }
+                            ]
+                        },
+                        {
+                            title: "Bilingual Titles & Strategic Statements",
+                            fields: [
+                                { label: "Title (English)", value: d.title },
+                                { label: "Title (አማርኛ)", value: d.titleAm },
+                                { label: "Primary Theme", value: d.primaryTheme },
+                                { label: "Vision (English)", value: d.visionStatement },
+                                { label: "Vision (አማርኛ)", value: d.visionStatementAm },
+                                { label: "Mission (English)", value: d.missionStatement },
+                                { label: "Mission (አማርኛ)", value: d.missionStatementAm }
+                            ]
+                        }
+                    ],
+                    actions: [
+                        { text: "Open Designer", onClick: () => { window.location.href = `${urls.designer}?id=${d.id}`; } },
+                        ...(window.bscCrud.can("@BscPermissions.StrategyMapsUpdate")
+                            ? [{ text: "Edit Strategy Map", type: "default", stylingMode: "contained", onClick: () => openEditModal(d.id) }]
+                            : [])
+                    ]
+                });
+            }
+
+            async function openEditModal(id) {
+                const res = await window.bscCrud.request(`${urls.get}?id=${id}`, { loadingMessage: "Loading Strategy Map..." });
+                if (!res.ok) return;
+                const d = res.data;
+
+                window.bscCrud.openFormModal({
+                    title: `Edit Strategy Map — ${d.mapCode}`,
+                    subtitle: "Update bilingual details, organizational ownership, and workflow state.",
+                    saveUrl: urls.update,
+                    submitText: "Save Changes",
+                    width: "min(860px, 95vw)",
+                    formData: {
+                        id: d.id,
+                        title: d.title,
+                        titleAm: d.titleAm || "",
+                        primaryTheme: d.primaryTheme,
+                        orgUnitId: d.orgUnitId,
+                        costCenter: d.costCenter,
+                        hierarchyLevel: d.hierarchyLevel,
+                        period: d.period,
+                        ownerEmployeeId: d.ownerEmployeeId || "",
+                        ethiopianYearLabel: d.ethiopianYearLabel || "",
+                        planStatus: d.planStatus,
+                        isActiveBlueprint: d.isActiveBlueprint,
+                        visionStatement: d.visionStatement,
+                        visionStatementAm: d.visionStatementAm || "",
+                        missionStatement: d.missionStatement,
+                        missionStatementAm: d.missionStatementAm || ""
+                    },
+                    items: [
+                        { dataField: "title", label: { text: "Title (English)" }, isRequired: true, validationRules: [{ type: "required" }, { type: "stringLength", max: 200 }] },
+                        { dataField: "titleAm", label: { text: "Title (አማርኛ)" } },
+                        { dataField: "primaryTheme", label: { text: "Primary Strategic Theme" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "ethiopianYearLabel", label: { text: "Ethiopian Plan Year" }, editorOptions: { placeholder: "e.g. 2019 ዓ.ም" } },
+                        {
+                            dataField: "orgUnitId",
+                            label: { text: "Organizational Unit" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: orgUnits, valueExpr: "id", displayExpr: "label", searchEnabled: true }
+                        },
+                        { dataField: "costCenter", label: { text: "Cost Center" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        {
+                            dataField: "hierarchyLevel",
+                            label: { text: "Hierarchy Tier" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: levels, valueExpr: "id", displayExpr: "name" }
+                        },
+                        {
+                            dataField: "period",
+                            label: { text: "Semi-Annual Period" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: semiPeriods, valueExpr: "id", displayExpr: "name" }
+                        },
+                        { dataField: "ownerEmployeeId", label: { text: "Owner Employee ID" } },
+                        {
+                            dataField: "planStatus",
+                            label: { text: "Workflow Status" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: planStatuses, valueExpr: "id", displayExpr: "name" }
+                        },
+                        { dataField: "isActiveBlueprint", colSpan: 2, label: { text: "Active Blueprint" }, editorType: "dxCheckBox" },
+                        { dataField: "visionStatement", label: { text: "Vision Statement (English)" }, isRequired: true, editorType: "dxTextArea", editorOptions: { minHeight: 68 }, validationRules: [{ type: "required" }] },
+                        { dataField: "visionStatementAm", label: { text: "Vision Statement (አማርኛ)" }, editorType: "dxTextArea", editorOptions: { minHeight: 68 } },
+                        { dataField: "missionStatement", label: { text: "Mission Statement (English)" }, isRequired: true, editorType: "dxTextArea", editorOptions: { minHeight: 68 }, validationRules: [{ type: "required" }] },
+                        { dataField: "missionStatementAm", label: { text: "Mission Statement (አማርኛ)" }, editorType: "dxTextArea", editorOptions: { minHeight: 68 } }
+                    ],
+                    onSaved: () => grid.refresh()
+                });
+            }
+
+            async function toggleArchive(d) {
+                const isArchiving = !!d.isActiveBlueprint;
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: isArchiving ? "Archive Strategy Map" : "Restore Strategy Map",
+                    messageText: isArchiving
+                        ? `Archive Strategy Map "${d.mapCode} — ${d.title}"?`
+                        : `Restore Strategy Map "${d.mapCode} — ${d.title}" to active status?`
+                });
+                if (!confirmed) return;
+
+                const targetUrl = isArchiving ? `${urls.archive}?id=${d.id}` : `${urls.restore}?id=${d.id}`;
+                const res = await window.bscCrud.request(targetUrl, { method: "POST", loadingMessage: "Updating Strategy Map..." });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    grid.refresh();
+                }
+            }
+
+            async function deleteMap(d) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Delete Strategy Map",
+                    messageText: `Permanently delete Strategy Map "${d.mapCode} — ${d.title}"?`,
+                    subText: "Deletion is blocked if strategic objectives still reference this map."
+                });
+                if (!confirmed) return;
+
+                const res = await window.bscCrud.request(`${urls.del}?id=${d.id}`, { method: "POST", loadingMessage: "Deleting Strategy Map..." });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    grid.refresh();
+                }
+            }
+
+            $("#btnAddStrategyMap").on("click", openCreateModal);
+            $("#btnRefreshMaps").on("click", () => grid.refresh());
+            $("#chkIncludeArchivedMaps").on("change", function () {
+                includeArchived = this.checked;
+                grid.refresh();
+            });
+        })();
+    </script>
+}

@@ -1,0 +1,311 @@
+@using BSC.Application.Cascading
+@using BSC.Application.Scorecard
+@using BSC.Domain.Scorecard
+@using BSC.Shared
+@model BSC.Application.KPI.KpiDetailDto
+@{
+    ViewData["Title"] = $"KPI {Model.Summary.KpiCode}";
+    var kpiEntity = ViewBag.KpiEntity as KpiDefinition;
+    var versions = ViewBag.Versions as IReadOnlyList<KpiDefinitionVersion> ?? [];
+    var trace = ViewBag.Traceability as ReverseTraceabilityDto;
+    var qt = ViewBag.QuarterlySchedule as KpiQuarterlyScheduleDto;
+}
+
+<div class="card">
+    <h1 style="margin:0 0 8px;font-size:20px;">@Model.Summary.KpiCode — @(kpiEntity?.NameAm ?? Model.Summary.KpiName)</h1>
+    <p style="margin:0 0 12px;color:#64748b;font-size:13px;">
+        English: <strong>@Model.Summary.KpiName</strong> | Objective: <strong>@Model.Summary.ObjectiveTitle</strong> | Perspective: <strong>@Model.Summary.PerspectiveName</strong> | Unit: <strong>@Model.Summary.OrgUnitName</strong>
+    </p>
+
+    <form asp-action="Update" method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="Id" value="@Model.Summary.KpiId" />
+        <input type="text" name="Name" value="@Model.Summary.KpiName" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="UnitOfMeasure" value="@Model.Summary.UnitOfMeasure" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <select name="Polarity" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+            @foreach (var pol in Enum.GetValues<KpiPolarity>())
+            {
+                <option value="@pol" selected="@(kpiEntity?.Polarity == pol)">@pol</option>
+            }
+        </select>
+        <select name="InverseMode" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+            @foreach (var m in Enum.GetValues<InverseCalculationMode>())
+            {
+                <option value="@m" selected="@(kpiEntity?.InverseCalcMode == m)">@m</option>
+            }
+        </select>
+        <select name="ReportingFrequency" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+            @foreach (var f in Enum.GetValues<CycleFrequency>())
+            {
+                <option value="@f" selected="@(kpiEntity?.ReportingFrequency == f)">@f</option>
+            }
+        </select>
+        <input type="number" step="0.5" name="WeightPercent" value="@Model.Summary.WeightPercent" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="number" step="0.01" name="BaselineValue" value="@Model.Summary.BaselineValue" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="number" step="0.01" name="AnnualTargetValue" value="@Model.Summary.TargetValue" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="OwnerEmployeeId" value="@Model.Summary.OwnerEmployeeId" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="FormulaDescription" value="@kpiEntity?.FormulaDescription" placeholder="Formula description" style="grid-column:1/-1;padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <button type="submit" style="padding:8px 16px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Save KPI Definition</button>
+    </form>
+</div>
+
+<!-- Advanced Measurement Engine & Safe Formula Builder -->
+<div class="card">
+    <h2 style="margin:0 0 8px;font-size:16px;">Advanced KPI Measurement Engine &amp; Safe Formula Builder (v@(kpiEntity?.VersionNumber ?? 1))</h2>
+    <p style="margin:0 0 12px;color:#64748b;font-size:12px;">
+        Supported safe tokens: <code>ACTUAL</code>, <code>TARGET</code>, <code>NUMERATOR</code>, <code>DENOMINATOR</code>, <code>BASELINE</code> with operators <code>+ - * / ( )</code>.
+    </p>
+    <form asp-action="UpdateAdvancedConfig" method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="KpiId" value="@Model.Summary.KpiId" />
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">Amharic KPI Name (አማርኛ)</label>
+            <input type="text" name="NameAm" value="@kpiEntity?.NameAm" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">Measurement Type (9 Types)</label>
+            <select name="MeasurementType" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var mt in Enum.GetValues<KpiMeasurementType>())
+                {
+                    <option value="@mt" selected="@(kpiEntity?.MeasurementType == mt)">@mt</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">Aggregation Rollup Rule</label>
+            <select name="AggregationMethod" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var agg in Enum.GetValues<KpiAggregationMethod>())
+                {
+                    <option value="@agg" selected="@(kpiEntity?.AggregationMethod == agg)">@agg</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">Decimal Precision (0–4)</label>
+            <input type="number" min="0" max="4" name="DecimalPrecision" value="@(kpiEntity?.DecimalPrecision ?? 2)" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">Min Allowable Value</label>
+            <input type="number" step="0.01" name="MinAllowableValue" value="@kpiEntity?.MinAllowableValue" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">Max Allowable Value</label>
+            <input type="number" step="0.01" name="MaxAllowableValue" value="@kpiEntity?.MaxAllowableValue" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">Numerator Label</label>
+            <input type="text" name="NumeratorLabel" value="@kpiEntity?.NumeratorLabel" placeholder="e.g. Resolved Requests" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">Denominator Label</label>
+            <input type="text" name="DenominatorLabel" value="@kpiEntity?.DenominatorLabel" placeholder="e.g. Total Requests" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">Responsible Owner (ፈጻሚ)</label>
+            <input type="text" name="ResponsibleOwnerName" value="@(kpiEntity?.ResponsibleOwnerName ?? "ሁሉም")" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div style="grid-column:1/-1;display:flex;gap:8px;align-items:end;flex-wrap:wrap;">
+            <div style="flex:1;min-width:260px;">
+                <label style="display:block;font-size:11px;color:#475569;">Custom Formula Expression (Optional)</label>
+                <input id="formulaInput" type="text" name="FormulaExpression" value="@kpiEntity?.FormulaExpression" placeholder="e.g. (NUMERATOR / DENOMINATOR) * 100" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;font-family:monospace;" />
+            </div>
+            <button type="button" id="previewFormulaBtn" style="padding:8px 12px;background:#475569;color:#fff;border:none;border-radius:6px;cursor:pointer;">Test Formula</button>
+            <span id="formulaTestOut" style="font-size:12px;font-weight:600;color:#0f172a;"></span>
+        </div>
+        <div style="grid-column:1/-1;display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+            <label style="font-size:12px;display:flex;align-items:center;gap:6px;">
+                <input type="checkbox" name="InheritRulesFromParent" value="true" checked="@(kpiEntity?.InheritRulesFromParent ?? true)" />
+                Inherit Measurement Rules from Parent KPI
+            </label>
+            <input type="text" name="ChangeReason" placeholder="Version change rationale" style="flex:1;min-width:200px;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <button type="submit" style="padding:8px 16px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;">Save Engine Config &amp; Snapshot Version</button>
+        </div>
+    </form>
+</div>
+
+<!-- Ethiopian Quarterly Target Breakdown (Plan 2019 Format) -->
+<div class="card">
+    <h2 style="margin:0 0 10px;font-size:16px;">Ethiopian Calendar Quarterly Target Plan (ሐ/ነ/መ · ጥ/ሕ/ታ · ጥ/የ/መ · ሚ/ግ/ሰ)</h2>
+    <form asp-action="UpsertQuarterlyTarget" method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;align-items:end;">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="KpiDefinitionId" value="@Model.Summary.KpiId" />
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">EC Year</label>
+            <input type="text" name="PlanYearLabel" value="@(qt?.PlanYearLabel ?? "2019 EC")" required style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">መነሻ (Baseline)</label>
+            <input type="number" step="0.01" name="BaselineValue" value="@(qt?.BaselineValue ?? Model.Summary.BaselineValue)" required style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">Q1 (ሐ/ነ/መ)</label>
+            <input type="number" step="0.01" name="Q1Target" value="@(qt?.Q1Target ?? 0m)" required style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">Q2 (ጥ/ሕ/ታ)</label>
+            <input type="number" step="0.01" name="Q2Target" value="@(qt?.Q2Target ?? 0m)" required style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">Q3 (ጥ/የ/መ)</label>
+            <input type="number" step="0.01" name="Q3Target" value="@(qt?.Q3Target ?? 0m)" required style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">Q4 (ሚ/ግ/ሰ)</label>
+            <input type="number" step="0.01" name="Q4Target" value="@(qt?.Q4Target ?? 0m)" required style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">6-Month Cum.</label>
+            <input type="number" step="0.01" name="HalfYearCumulativeTarget" value="@(qt?.HalfYearCumulativeTarget ?? 0m)" required style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">ዓመታዊ (Annual)</label>
+            <input type="number" step="0.01" name="AnnualTarget" value="@(qt?.AnnualTarget ?? Model.Summary.TargetValue)" required style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <div>
+            <label style="display:block;font-size:11px;color:#475569;">ፈጻሚ (Owner)</label>
+            <input type="text" name="ResponsibleOwnerName" value="@(qt?.ResponsibleOwnerName ?? "ሁሉም")" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <button type="submit" style="padding:8px 12px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Save Targets</button>
+    </form>
+</div>
+
+<!-- Reverse Traceability Chain (Bottom-Up to Corporate Objective) -->
+@if (trace is not null)
+{
+    <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <h2 style="margin:0;font-size:16px;">Reverse Strategic Traceability (Leaf KPI → Corporate Objective)</h2>
+            <span class="badge @(trace.ReachesCorporateObjective ? "badge-ok" : "badge-off")">
+                @(trace.ReachesCorporateObjective ? "Aligned to Corporate Objective" : "Broken Chain — Unaligned")
+            </span>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+            @for (int i = 0; i < trace.ChainFromLeafToCorporate.Count; i++)
+            {
+                var hop = trace.ChainFromLeafToCorporate[i];
+                <div style="padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;">
+                    <div style="font-size:11px;color:#64748b;">@hop.HierarchyLevel · @hop.OrgUnitName</div>
+                    <div style="font-weight:600;font-size:13px;">@hop.Code — @(hop.TitleAm ?? hop.Title)</div>
+                    <div style="font-size:11px;color:#2563eb;">Weight: @hop.WeightPercent% | Contribution: @hop.ContributionWeightPercent%</div>
+                </div>
+                @if (i < trace.ChainFromLeafToCorporate.Count - 1)
+                {
+                    <span style="font-weight:700;color:#64748b;">↑</span>
+                }
+            }
+        </div>
+    </div>
+}
+
+<div class="card">
+    <h2 style="margin:0 0 10px;font-size:16px;">KPI Definition Version History (@versions.Count)</h2>
+    <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead>
+            <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                <th style="padding:6px;">Version</th>
+                <th>Measurement Type</th>
+                <th>Aggregation</th>
+                <th>Formula</th>
+                <th>Target</th>
+                <th>Weight %</th>
+                <th>Reason</th>
+                <th>Modified By / UTC</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var v in versions)
+            {
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:6px;" class="tabular"><strong>v@(v.VersionNumber)</strong></td>
+                    <td>@v.MeasurementType</td>
+                    <td>@v.Polarity</td>
+                    <td style="font-family:monospace;">@(v.FormulaExpression ?? "Standard Polarity")</td>
+                    <td class="tabular">@v.AnnualTargetValue.ToString("N2")</td>
+                    <td class="tabular">@v.WeightPercent.ToString("F1")%</td>
+                    <td>@v.ChangeReason</td>
+                    <td>@v.CreatedBy · @v.CreationDateUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+<div class="card">
+    <h2 style="margin:0 0 10px;font-size:16px;">Historical Periodic Actual-vs-Target Trend</h2>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+            <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                <th style="padding:6px;">Period</th>
+                <th>Target</th>
+                <th>Actual</th>
+                <th>Achievement %</th>
+                <th>Variance</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var h in Model.History)
+            {
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:6px;">@h.PeriodCode — @h.PeriodName</td>
+                    <td class="tabular">@h.TargetValue.ToString("N2")</td>
+                    <td class="tabular">@(h.ActualValue?.ToString("N2") ?? "—")</td>
+                    <td class="tabular"><strong>@h.AchievementPercent.ToString("F1")%</strong></td>
+                    <td class="tabular">@h.Variance.ToString("N2")</td>
+                    <td>@h.Status</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+<div class="card">
+    <h2 style="margin:0 0 10px;font-size:16px;">Audit Trail</h2>
+    <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead>
+            <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                <th style="padding:6px;">Timestamp</th>
+                <th>Actor</th>
+                <th>Action</th>
+                <th>Changes</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var a in Model.AuditHistory)
+            {
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:6px;">@a.OccurredAtUtc.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                    <td>@a.ActorId</td>
+                    <td>@a.ActionType</td>
+                    <td style="font-family:monospace;word-break:break-all;">@a.ChangesJson</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const btn = document.getElementById("previewFormulaBtn");
+            const input = document.getElementById("formulaInput");
+            const out = document.getElementById("formulaTestOut");
+            if (!btn || !input || !out) return;
+
+            btn.addEventListener("click", async function () {
+                const expr = input.value.trim();
+                if (!expr) {
+                    out.textContent = "Enter an expression to test.";
+                    return;
+                }
+                const url = '@Url.Action("FormulaPreview", "Kpis", new { area = "BSC" })' + '?expression=' + encodeURIComponent(expr);
+                const resp = await fetch(url);
+                const data = await resp.json();
+                out.style.color = data.isSuccess ? "#166534" : "#991b1b";
+                out.textContent = data.isSuccess
+                    ? `Sample Result (Actual=95, Target=100, Num=95, Den=100, Base=80): ${data.value}`
+                    : (data.error || "Invalid expression");
+            });
+        })();
+    </script>
+}

@@ -1,0 +1,187 @@
+@using BSC.Shared
+@inject BSC.Application.Abstractions.ICurrentUserContext CurrentUser
+@model BSC.Application.KPI.OrganizationalDashboardDto
+@{
+    ViewData["Title"] = "Balanced Scorecard Interactive Dashboards";
+    var lens = (ViewBag.Lens as string) ?? "Organizational";
+    var allowedLenses = ViewBag.AllowedLenses as IReadOnlyList<string> ?? ["Organizational", "KpiTrend", "Objective", "Branch", "Individual"];
+    var persona = (ViewBag.DashboardPersona as string) ?? CurrentUser.DashboardPersona;
+    int pendingApprovals = ViewBag.PendingApprovalsCount is int p ? p : 0;
+    int myKpis = ViewBag.MyKpiCount is int mk ? mk : 0;
+    int myPending = ViewBag.MyPendingSubmissionsCount is int mp ? mp : 0;
+    int orgUnitCount = ViewBag.OrgUnitCount is int ou ? ou : 0;
+}
+
+<div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+    <div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h1 style="margin:0;font-size:22px;">
+                @(persona == "Admin"
+                    ? "Enterprise Admin & Balanced Scorecard Command Center"
+                    : persona == "Manager"
+                        ? "Directorate & Unit Performance Dashboard"
+                        : "My Balanced Scorecard Performance Hub")
+            </h1>
+            <span class="badge badge-good">@persona Dashboard</span>
+        </div>
+        <p style="margin:4px 0 0;color:#64748b;font-size:13px;">
+            Signed in as <strong>@CurrentUser.FullName</strong> (@string.Join(", ", CurrentUser.Roles)) • Live SQL KPI Telemetry • SignalR Auto-Refresh
+        </p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        @foreach (var tab in allowedLenses)
+        {
+            <a asp-area="BSC" asp-controller="Dashboard" asp-action="Index" asp-route-lens="@tab"
+               style="padding:8px 12px;border-radius:8px;text-decoration:none;font-size:13px;font-weight:600;
+               @(string.Equals(lens, tab, StringComparison.OrdinalIgnoreCase) ? "background:#0f172a;color:#fff;" : "background:#f1f5f9;color:#334155;")">@tab</a>
+        }
+    </div>
+</div>
+
+@if (persona == "Admin" && CurrentUser.HasAnyPermission(BscPermissions.DashboardAdmin, BscPermissions.RbacRead, BscPermissions.SettingsManageSettings))
+{
+    <div class="card" style="border-left:4px solid #2563eb;background:linear-gradient(135deg,#ffffff 0%,#f8fafc 100%);">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+            <div>
+                <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#1d4ed8;">Administrative Governance Controls</div>
+                <div style="font-size:13px;color:#475569;margin-top:3px;">
+                    @orgUnitCount Organizational Units configured · @pendingApprovals KPI submission(s) awaiting approval.
+                </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                @if (CurrentUser.HasPermission(BscPermissions.RbacRead))
+                {
+                    <a class="bsc-btn bsc-btn-primary" asp-area="Configuration" asp-controller="Rbac" asp-action="Index">Roles &amp; Permissions (RBAC)</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.OrganizationRead))
+                {
+                    <a class="bsc-btn bsc-btn-secondary" asp-area="Organization" asp-controller="OrgStructure" asp-action="Index">Org Structure (@orgUnitCount)</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.SettingsRead))
+                {
+                    <a class="bsc-btn bsc-btn-secondary" asp-area="Configuration" asp-controller="Settings" asp-action="Index">System Settings</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.GovernanceRead))
+                {
+                    <a class="bsc-btn bsc-btn-secondary" asp-area="Configuration" asp-controller="Governance" asp-action="Index">Periods &amp; Catalogs</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.PlanImportCreate))
+                {
+                    <a class="bsc-btn bsc-btn-dark" asp-area="BSC" asp-controller="PlanImport" asp-action="Index">Plan 2019 Import</a>
+                }
+            </div>
+        </div>
+    </div>
+}
+else if (persona == "Manager")
+{
+    <div class="card" style="border-left:4px solid #0ea5e9;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+            <div>
+                <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#0369a1;">Unit &amp; Team Management Shortcuts</div>
+                <div style="font-size:13px;color:#475569;margin-top:3px;">
+                    Pending KPI verifications in scope: <strong>@pendingApprovals</strong> • Assigned personal KPIs: <strong>@myKpis</strong>
+                </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                @if (CurrentUser.HasPermission(BscPermissions.KpiTrackingRead))
+                {
+                    <a class="bsc-btn bsc-btn-primary" asp-area="BSC" asp-controller="KpiTracking" asp-action="Index">Verify KPI Actuals (@pendingApprovals)</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.CascadingRead))
+                {
+                    <a class="bsc-btn bsc-btn-secondary" asp-area="BSC" asp-controller="CascadingTree" asp-action="Index">Cascading Alignment</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.AppraisalsRead))
+                {
+                    <a class="bsc-btn bsc-btn-secondary" asp-area="Evaluation" asp-controller="Appraisal" asp-action="Index">Team Appraisals</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.DelegationRead))
+                {
+                    <a class="bsc-btn bsc-btn-secondary" asp-area="Delegation" asp-controller="Delegation" asp-action="Index">Acting Delegations</a>
+                }
+            </div>
+        </div>
+    </div>
+}
+else
+{
+    <div class="card" style="border-left:4px solid #16a34a;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+            <div>
+                <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#15803d;">My Scorecard &amp; Check-Ins</div>
+                <div style="font-size:13px;color:#475569;margin-top:3px;">
+                    Assigned KPIs: <strong>@myKpis</strong> · Pending submissions/reviews: <strong>@myPending</strong>
+                </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                @if (CurrentUser.HasPermission(BscPermissions.KpiTrackingCreate))
+                {
+                    <a class="bsc-btn bsc-btn-primary" asp-area="BSC" asp-controller="KpiTracking" asp-action="Index">Submit My KPI Actuals</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.EpdmsRead))
+                {
+                    <a class="bsc-btn bsc-btn-secondary" asp-area="ContinuousReview" asp-controller="Epdms" asp-action="Index">EPDMS Check-Ins</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.Feedback360Read))
+                {
+                    <a class="bsc-btn bsc-btn-secondary" asp-area="Feedback360" asp-action="Index" asp-controller="Feedback360">360° Feedback</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.AppraisalsRead))
+                {
+                    <a class="bsc-btn bsc-btn-secondary" asp-area="Evaluation" asp-controller="Appraisal" asp-action="Index">My Appraisals</a>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+<div class="grid-4">
+    @if (CurrentUser.HasAnyPermission(BscPermissions.DashboardViewAll, BscPermissions.DashboardAdmin))
+    {
+        <div class="card">
+            <div style="font-size:12px;color:#64748b;">Overall Organizational Score</div>
+            <div style="font-size:28px;font-weight:700;">@Model.OverallOrganizationalScore.ToString("F1")%</div>
+        </div>
+        <div class="card">
+            <div style="font-size:12px;color:#64748b;">Cascading Completeness</div>
+            <div style="font-size:28px;font-weight:700;">@Model.CascadingCompletenessPercent.ToString("F1")%</div>
+        </div>
+        <div class="card">
+            <div style="font-size:12px;color:#64748b;">Strategic Objectives / KPIs</div>
+            <div style="font-size:28px;font-weight:700;">@Model.TotalObjectives / @Model.TotalKpis</div>
+        </div>
+        <div class="card">
+            <div style="font-size:12px;color:#64748b;">At-Risk / Off-Track KPIs</div>
+            <div style="font-size:28px;font-weight:700;color:#dc2626;">@Model.AtRiskCount</div>
+        </div>
+    }
+    else
+    {
+        <div class="card">
+            <div style="font-size:12px;color:#64748b;">My Assigned KPIs</div>
+            <div style="font-size:28px;font-weight:700;">@myKpis</div>
+        </div>
+        <div class="card">
+            <div style="font-size:12px;color:#64748b;">Pending Approvals / Drafts</div>
+            <div style="font-size:28px;font-weight:700;color:#d97706;">@pendingApprovals</div>
+        </div>
+        <div class="card">
+            <div style="font-size:12px;color:#64748b;">Total Active Objectives</div>
+            <div style="font-size:28px;font-weight:700;">@Model.TotalObjectives</div>
+        </div>
+        <div class="card">
+            <div style="font-size:12px;color:#64748b;">Dashboard Persona</div>
+            <div style="font-size:24px;font-weight:700;color:#1d4ed8;">@persona</div>
+        </div>
+    }
+</div>
+
+<!-- Recharts React Island mounted cleanly inside ASP.NET Core MVC Razor View -->
+<div id="bsc-recharts-root"
+     data-lens="@lens"
+     data-kpi-id="@ViewBag.SelectedKpiId"
+     data-branch-id="@ViewBag.SelectedBranchId"
+     data-employee-id="@ViewBag.EmployeeId"
+     data-period-id="@ViewBag.ReportingPeriodId">
+</div>

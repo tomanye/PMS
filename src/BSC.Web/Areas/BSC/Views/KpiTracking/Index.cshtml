@@ -1,0 +1,466 @@
+@using System.Text.Json
+@using BSC.Application.Scorecard
+@using BSC.Shared
+@model IReadOnlyList<BSC.Web.Areas.BSC.Controllers.KpiTrackingRecordVm>
+@{
+    ViewData["Title"] = L.T("NavKpiTracking");
+    var kpis = ViewBag.Kpis as IReadOnlyList<BSC.Domain.Scorecard.KpiDefinition> ?? [];
+    var periods = ViewBag.Periods as IReadOnlyList<BSC.Domain.Scorecard.ReportingPeriod> ?? [];
+    var planYear = (string)(ViewBag.PlanYearLabel ?? "2019 EC");
+    var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+    var kpisJson = JsonSerializer.Serialize(kpis.Select(k => new
+    {
+        id = k.Id,
+        label = $"{k.Code} — {k.NameAm ?? k.Name}",
+        annualTarget = k.AnnualTargetValue
+    }), jsonOpts);
+
+    var periodsJson = JsonSerializer.Serialize(periods.Select(p => new
+    {
+        id = p.Id,
+        label = $"{p.Code} — {p.Name}"
+    }), jsonOpts);
+
+    var quartersJson = JsonSerializer.Serialize(new[]
+    {
+        new { id = 1, label = "Q1 — ሐምሌ/ነሐሴ/መስከረም (ሐ/ነ/መ)" },
+        new { id = 2, label = "Q2 — ጥቅምት/ሕዳር/ታኅሣሥ (ጥ/ሕ/ታ)" },
+        new { id = 3, label = "Q3 — ጥር/የካቲት/መጋቢት (ጥ/የ/መ)" },
+        new { id = 4, label = "Q4 — ሚያዝያ/ግንቦት/ሰኔ (ሚ/ግ/ሰ)" }
+    }, jsonOpts);
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">@L.T("NavKpiTracking") — Ethiopian Quarterly Schedule (@planYear)</h1>
+        <p class="bsc-page-subtitle">Record quarterly actuals (ሐ/ነ/መ → ሚ/ግ/ሰ), submit periodic performance results, attach supporting evidence, and verify approvals.</p>
+    </div>
+    <div class="bsc-toolbar-actions">
+        <permission-guard require-permission="@BscPermissions.KpiTrackingCreate">
+            <button type="button" id="btnRecordQuarter" class="bsc-btn bsc-btn-primary">+ Record Quarter Actual</button>
+            <button type="button" id="btnSubmitPeriodic" class="bsc-btn bsc-btn-dark">+ Submit Periodic Actual</button>
+        </permission-guard>
+    </div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <div>
+            <h2 style="margin:0;font-size:16px;">Ethiopian Quarterly Schedule (@planYear)</h2>
+            <div style="font-size:12px;color:#64748b;">Plan 2019 baselines (መነሻ), quarterly targets, 6-month cumulative, and 5-tier performance scores.</div>
+        </div>
+        <button type="button" id="btnRefreshSchedule" class="bsc-btn bsc-btn-secondary">Refresh Schedule</button>
+    </div>
+    <div id="quarterlyScheduleGrid"></div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <div>
+            <h2 style="margin:0;font-size:16px;">Periodic Reporting Submissions &amp; Evidence Approval</h2>
+            <div style="font-size:12px;color:#64748b;">View, edit, approve/reject, attach evidence, or delete unapproved periodic KPI submissions.</div>
+        </div>
+        <button type="button" id="btnRefreshRecords" class="bsc-btn bsc-btn-secondary">Refresh Submissions</button>
+    </div>
+    <div id="kpiRecordsGrid"></div>
+</div>
+
+@section Scripts {
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script src="~/js/bsc-crud.js"></script>
+    <script>
+        (function () {
+            const kpis = @Html.Raw(kpisJson);
+            const periods = @Html.Raw(periodsJson);
+            const quarters = @Html.Raw(quartersJson);
+            const planYear = @Html.Raw(JsonSerializer.Serialize(planYear));
+
+            const urls = {
+                schedule: "@Url.Action("ScheduleJson", "KpiTracking", new { area = "BSC" })",
+                records: "@Url.Action("RecordsListJson", "KpiTracking", new { area = "BSC" })",
+                recordQuarter: "@Url.Action("RecordQuarterActualJson", "KpiTracking", new { area = "BSC" })",
+                submitActual: "@Url.Action("SubmitActualJson", "KpiTracking", new { area = "BSC" })",
+                updateRecord: "@Url.Action("UpdateRecordJson", "KpiTracking", new { area = "BSC" })",
+                reviewRecord: "@Url.Action("ReviewRecordJson", "KpiTracking", new { area = "BSC" })",
+                deleteRecord: "@Url.Action("DeleteRecordJson", "KpiTracking", new { area = "BSC" })",
+                attachEvidence: "@Url.Action("AttachEvidenceJson", "KpiTracking", new { area = "BSC" })"
+            };
+
+            const tiers = {
+                1: { text: "በጣም ከፍተኛ / Excellent", cls: "badge-ok" },
+                2: { text: "ከፍተኛ / Good", cls: "badge-good" },
+                3: { text: "አጥጋቢ / Satisfactory", cls: "badge-good" },
+                4: { text: "መሻሻል የሚፈልግ / Needs Imp.", cls: "badge-risk" },
+                5: { text: "ዝቅተኛ / Critical", cls: "badge-off" }
+            };
+
+            const approvalStatuses = {
+                1: { text: "Draft", cls: "badge-draft" },
+                2: { text: "Submitted", cls: "badge-submitted" },
+                3: { text: "Approved", cls: "badge-ok" },
+                4: { text: "Rejected", cls: "badge-off" }
+            };
+
+            const scheduleStore = window.bscCrud.createDataStore({
+                key: "kpiId",
+                listUrl: () => `${urls.schedule}?planYearLabel=${encodeURIComponent(planYear)}`
+            });
+
+            const recordsStore = window.bscCrud.createDataStore({
+                key: "id",
+                listUrl: () => urls.records
+            });
+
+            const scheduleGrid = $("#quarterlyScheduleGrid").dxDataGrid({
+                dataSource: scheduleStore,
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                searchPanel: { visible: true, placeholder: "Search schedule KPIs..." },
+                paging: { pageSize: 12 },
+                pager: { showPageSizeSelector: true, allowedPageSizes: [10, 12, 25], showInfo: true },
+                columns: [
+                    { dataField: "kpiCode", caption: "Code", width: 105 },
+                    {
+                        caption: "KPI (አማርኛ / English)",
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            $("<div>").css("font-weight", "600").text(d.kpiNameAm || d.kpiName).appendTo(el);
+                            $("<div>").css({ fontSize: "11px", color: "#64748b" }).text(d.kpiName).appendTo(el);
+                        }
+                    },
+                    { dataField: "perspectiveLabel", caption: "ዕይታ" },
+                    { dataField: "baselineValue", caption: "መነሻ", format: { type: "fixedPoint", precision: 1 } },
+                    { dataField: "q1Target", caption: "ሐ/ነ/መ (Q1)", format: { type: "fixedPoint", precision: 1 } },
+                    { dataField: "q2Target", caption: "ጥ/ሕ/ታ (Q2)", format: { type: "fixedPoint", precision: 1 } },
+                    { dataField: "q3Target", caption: "ጥ/የ/መ (Q3)", format: { type: "fixedPoint", precision: 1 } },
+                    { dataField: "q4Target", caption: "ሚ/ግ/ሰ (Q4)", format: { type: "fixedPoint", precision: 1 } },
+                    { dataField: "halfYearCumulativeTarget", caption: "6-Month", format: { type: "fixedPoint", precision: 1 } },
+                    { dataField: "annualTarget", caption: "ዓመታዊ", format: { type: "fixedPoint", precision: 1 } },
+                    { dataField: "latestAchievementPercent", caption: "Ach %", format: { type: "fixedPoint", precision: 1 } },
+                    {
+                        caption: "Performance Tier",
+                        cellTemplate: function (el, opts) {
+                            const t = tiers[opts.data.performanceTier] || tiers[5];
+                            window.bscCrud.renderBadge(el, t.text, t.cls);
+                        }
+                    },
+                    { dataField: "responsibleOwnerName", caption: "ፈጻሚ (Owner)" },
+                    {
+                        caption: "Actions",
+                        width: 135,
+                        allowFiltering: false,
+                        allowSorting: false,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                {
+                                    text: "Log Q-Actual",
+                                    variant: "edit",
+                                    permission: "@BscPermissions.KpiTrackingCreate",
+                                    onClick: () => openRecordQuarterModal(d.kpiId)
+                                }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            const recordsGrid = $("#kpiRecordsGrid").dxDataGrid({
+                dataSource: recordsStore,
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                wordWrapEnabled: true,
+                searchPanel: { visible: true, placeholder: "Search submissions..." },
+                filterRow: { visible: true },
+                paging: { pageSize: 15 },
+                pager: { showPageSizeSelector: true, allowedPageSizes: [10, 15, 30], showInfo: true },
+                columns: [
+                    {
+                        dataField: "kpiCode",
+                        caption: "KPI",
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            $("<div>").css("fontWeight", "600").text(`${d.kpiCode} — ${d.kpiName}`).appendTo(el);
+                        }
+                    },
+                    { dataField: "periodName", caption: "Reporting Period", width: 150 },
+                    { dataField: "targetValue", caption: "Target", width: 95, format: { type: "fixedPoint", precision: 2 } },
+                    { dataField: "actualValue", caption: "Actual", width: 95, format: { type: "fixedPoint", precision: 2 } },
+                    {
+                        dataField: "achievementPercent",
+                        caption: "Achievement",
+                        width: 115,
+                        cellTemplate: function (el, opts) {
+                            $("<strong>").addClass("tabular").text(`${Number(opts.data.achievementPercent || 0).toFixed(2)}%`).appendTo(el);
+                        }
+                    },
+                    {
+                        dataField: "ratingScore",
+                        caption: "Rating",
+                        width: 85,
+                        cellTemplate: function (el, opts) {
+                            $("<span>").addClass("tabular").text(`${opts.data.ratingScore} / 5`).appendTo(el);
+                        }
+                    },
+                    {
+                        dataField: "approvalStatus",
+                        caption: "Approval",
+                        width: 115,
+                        cellTemplate: function (el, opts) {
+                            const st = approvalStatuses[opts.data.approvalStatus] || { text: opts.data.approvalStatus, cls: "badge-draft" };
+                            window.bscCrud.renderBadge(el, st.text, st.cls);
+                        }
+                    },
+                    { dataField: "evidenceNotes", caption: "Evidence / Notes" },
+                    {
+                        caption: "Actions",
+                        width: 320,
+                        allowFiltering: false,
+                        allowSorting: false,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            const isSubmitted = d.approvalStatus === 2;
+                            const isApproved = d.approvalStatus === 3;
+                            const buttons = [
+                                { text: "View", variant: "view", permission: "@BscPermissions.KpiTrackingRead", onClick: () => openViewRecordModal(d) },
+                                { text: "Edit", variant: "edit", permission: "@BscPermissions.KpiTrackingUpdate", visible: !isApproved, onClick: () => openEditRecordModal(d) },
+                                { text: "Evidence", variant: "view", anyPermissions: ["@BscPermissions.KpiTrackingCreate", "@BscPermissions.KpiTrackingUpdate"], onClick: () => openEvidenceModal(d) },
+                                { text: "Approve", variant: "success", permission: "@BscPermissions.KpiTrackingApprove", visible: isSubmitted, onClick: () => reviewRecord(d, true) },
+                                { text: "Reject", variant: "warn", permission: "@BscPermissions.KpiTrackingReject", visible: isSubmitted, onClick: () => reviewRecord(d, false) },
+                                { text: "Delete", variant: "danger", permission: "@BscPermissions.KpiTrackingDelete", visible: !isApproved, onClick: () => deleteRecord(d) }
+                            ];
+                            window.bscCrud.createActionButtons(el, buttons);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            function openRecordQuarterModal(preselectedKpiId) {
+                const defaultKpiId = preselectedKpiId || (kpis[0] ? kpis[0].id : 0);
+                window.bscCrud.openFormModal({
+                    title: `Record Quarter Actual (${planYear})`,
+                    subtitle: "Enter direct actual OR numerator/denominator values for automatic rollup.",
+                    saveUrl: urls.recordQuarter,
+                    submitText: "Save Quarter Actual",
+                    formData: {
+                        kpiDefinitionId: defaultKpiId,
+                        planYearLabel: planYear,
+                        quarter: 1,
+                        actualValue: null,
+                        numeratorValue: null,
+                        denominatorValue: null
+                    },
+                    items: [
+                        {
+                            dataField: "kpiDefinitionId",
+                            colSpan: 2,
+                            label: { text: "KPI Definition" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: kpis, valueExpr: "id", displayExpr: "label", searchEnabled: true },
+                            validationRules: [{ type: "required" }]
+                        },
+                        {
+                            dataField: "quarter",
+                            colSpan: 2,
+                            label: { text: "Ethiopian Quarter" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: quarters, valueExpr: "id", displayExpr: "label" },
+                            validationRules: [{ type: "required" }]
+                        },
+                        { dataField: "actualValue", label: { text: "Actual Value (optional if Num/Den)" }, editorType: "dxNumberBox", editorOptions: { step: 0.1 } },
+                        { dataField: "planYearLabel", label: { text: "Plan Year Label" }, editorOptions: { readOnly: true } },
+                        { dataField: "numeratorValue", label: { text: "Numerator (optional)" }, editorType: "dxNumberBox", editorOptions: { step: 0.1 } },
+                        { dataField: "denominatorValue", label: { text: "Denominator (optional)" }, editorType: "dxNumberBox", editorOptions: { step: 0.1 } }
+                    ],
+                    onSaved: () => scheduleGrid.refresh()
+                });
+            }
+
+            function openSubmitActualModal() {
+                const defaultKpi = kpis[0] || { id: 0, annualTarget: 100 };
+                const defaultPeriod = periods[0] || { id: 0 };
+                window.bscCrud.openFormModal({
+                    title: "Submit Periodic KPI Actual",
+                    subtitle: "Record actual performance against reporting period target and compute score.",
+                    saveUrl: urls.submitActual,
+                    submitText: "Submit Actual",
+                    formData: {
+                        kpiDefinitionId: defaultKpi.id,
+                        reportingPeriodId: defaultPeriod.id,
+                        targetValue: defaultKpi.annualTarget || 100,
+                        actualValue: null,
+                        evidenceFilePath: "",
+                        evidenceNotes: ""
+                    },
+                    onFieldDataChanged: function (e) {
+                        if (e.dataField === "kpiDefinitionId") {
+                            const item = kpis.find(k => k.id === e.value);
+                            if (item) e.component.updateData("targetValue", item.annualTarget);
+                        }
+                    },
+                    items: [
+                        {
+                            dataField: "kpiDefinitionId",
+                            colSpan: 2,
+                            label: { text: "KPI Definition" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: kpis, valueExpr: "id", displayExpr: "label", searchEnabled: true },
+                            validationRules: [{ type: "required" }]
+                        },
+                        {
+                            dataField: "reportingPeriodId",
+                            colSpan: 2,
+                            label: { text: "Reporting Period" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: periods, valueExpr: "id", displayExpr: "label", searchEnabled: true },
+                            validationRules: [{ type: "required" }]
+                        },
+                        { dataField: "targetValue", label: { text: "Target Value" }, isRequired: true, editorType: "dxNumberBox", editorOptions: { step: 0.1 }, validationRules: [{ type: "required" }] },
+                        { dataField: "actualValue", label: { text: "Actual Value" }, isRequired: true, editorType: "dxNumberBox", editorOptions: { step: 0.1 }, validationRules: [{ type: "required" }] },
+                        { dataField: "evidenceFilePath", colSpan: 2, label: { text: "Evidence Path / Reference (optional)" }, editorOptions: { placeholder: "/docs/q1-evidence.pdf" } },
+                        { dataField: "evidenceNotes", colSpan: 2, label: { text: "Supporting Evidence Notes" }, editorType: "dxTextArea", editorOptions: { minHeight: 68 } }
+                    ],
+                    onSaved: () => {
+                        recordsGrid.refresh();
+                        scheduleGrid.refresh();
+                    }
+                });
+            }
+
+            function openViewRecordModal(d) {
+                const st = approvalStatuses[d.approvalStatus] || { text: d.approvalStatus, cls: "badge-draft" };
+                window.bscCrud.openDetailModal({
+                    title: `${d.kpiCode} — ${d.kpiName}`,
+                    subtitle: d.periodName,
+                    sections: [
+                        {
+                            title: "Performance Result",
+                            fields: [
+                                { label: "KPI", value: `${d.kpiCode} — ${d.kpiName}` },
+                                { label: "Reporting Period", value: d.periodName },
+                                { label: "Target Value", value: d.targetValue },
+                                { label: "Actual Value", value: d.actualValue },
+                                { label: "Achievement %", value: `${Number(d.achievementPercent || 0).toFixed(2)}%` },
+                                { label: "Rating Score", value: `${d.ratingScore} / 5` },
+                                { label: "Approval Status", value: st.text, badgeClass: st.cls },
+                                { label: "Evidence Notes", value: d.evidenceNotes }
+                            ]
+                        }
+                    ],
+                    actions: (d.approvalStatus !== 3 && window.bscCrud.can("@BscPermissions.KpiTrackingUpdate")) ? [
+                        { text: "Edit Submission", type: "default", stylingMode: "contained", onClick: () => openEditRecordModal(d) }
+                    ] : []
+                });
+            }
+
+            function openEditRecordModal(d) {
+                window.bscCrud.openFormModal({
+                    title: `Edit Submission — ${d.kpiCode}`,
+                    subtitle: `${d.kpiName} (${d.periodName})`,
+                    saveUrl: urls.updateRecord,
+                    submitText: "Save Changes",
+                    formData: {
+                        recordId: d.id,
+                        targetValue: d.targetValue,
+                        actualValue: d.actualValue,
+                        evidenceFilePath: "",
+                        evidenceNotes: d.evidenceNotes || ""
+                    },
+                    items: [
+                        { dataField: "targetValue", label: { text: "Target Value" }, isRequired: true, editorType: "dxNumberBox", validationRules: [{ type: "required" }] },
+                        { dataField: "actualValue", label: { text: "Actual Value" }, isRequired: true, editorType: "dxNumberBox", validationRules: [{ type: "required" }] },
+                        { dataField: "evidenceFilePath", colSpan: 2, label: { text: "Evidence Path (optional)" } },
+                        { dataField: "evidenceNotes", colSpan: 2, label: { text: "Supporting Evidence Notes" }, editorType: "dxTextArea", editorOptions: { minHeight: 70 } }
+                    ],
+                    onSaved: () => {
+                        recordsGrid.refresh();
+                        scheduleGrid.refresh();
+                    }
+                });
+            }
+
+            function openEvidenceModal(d) {
+                window.bscCrud.openFormModal({
+                    title: `Attach Supporting Evidence — ${d.kpiCode}`,
+                    subtitle: d.periodName,
+                    saveUrl: urls.attachEvidence,
+                    submitText: "Attach Evidence",
+                    formData: {
+                        recordId: d.id,
+                        fileName: "",
+                        contentType: "application/pdf",
+                        storagePath: "",
+                        fileSizeBytes: 102400
+                    },
+                    items: [
+                        { dataField: "fileName", label: { text: "File Name" }, isRequired: true, editorOptions: { placeholder: "q1-verification.pdf" }, validationRules: [{ type: "required" }] },
+                        { dataField: "contentType", label: { text: "Content Type" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "storagePath", colSpan: 2, label: { text: "Document Path / URL" }, isRequired: true, editorOptions: { placeholder: "/docs/q1-verification.pdf" }, validationRules: [{ type: "required" }] }
+                    ],
+                    onSaved: () => recordsGrid.refresh()
+                });
+            }
+
+            async function reviewRecord(d, approve) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: approve ? "Approve KPI Submission" : "Reject KPI Submission",
+                    messageText: approve
+                        ? `Approve and lock submission for "${d.kpiCode}" (${d.periodName})?`
+                        : `Return submission for "${d.kpiCode}" (${d.periodName}) for revision?`
+                });
+                if (!confirmed) return;
+
+                const res = await window.bscCrud.request(urls.reviewRecord, {
+                    method: "POST",
+                    body: {
+                        recordId: d.id,
+                        approve: approve,
+                        comments: approve ? "Approved via KPI Tracking Console." : "Returned for verification."
+                    },
+                    loadingMessage: "Updating Approval..."
+                });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    recordsGrid.refresh();
+                    scheduleGrid.refresh();
+                }
+            }
+
+            async function deleteRecord(d) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Delete Performance Record",
+                    messageText: `Delete KPI submission for "${d.kpiCode}" (${d.periodName})?`,
+                    subText: "Approved records are locked and cannot be deleted."
+                });
+                if (!confirmed) return;
+
+                const res = await window.bscCrud.request(`${urls.deleteRecord}?id=${d.id}`, {
+                    method: "POST",
+                    loadingMessage: "Deleting Record..."
+                });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    recordsGrid.refresh();
+                    scheduleGrid.refresh();
+                }
+            }
+
+            $("#btnRecordQuarter").on("click", () => openRecordQuarterModal());
+            $("#btnSubmitPeriodic").on("click", openSubmitActualModal);
+            $("#btnRefreshSchedule").on("click", () => scheduleGrid.refresh());
+            $("#btnRefreshRecords").on("click", () => recordsGrid.refresh());
+        })();
+    </script>
+}

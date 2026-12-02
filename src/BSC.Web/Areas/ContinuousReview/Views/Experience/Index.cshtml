@@ -1,0 +1,393 @@
+@using BSC.Shared
+@using BSC.Domain.ContinuousReview
+@model BSC.Web.Areas.ContinuousReview.Controllers.ExperienceWorkspaceVm
+@inject BSC.Web.Localization.IBscUiLocalizer L
+@{
+    ViewData["Title"] = "Employee Experience & Continuous Performance";
+    var jsonOpts = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+    var checkInsJson = System.Text.Json.JsonSerializer.Serialize(Model.CheckIns.Select(c => new
+    {
+        id = c.Id, employeeId = c.EmployeeId, managerEmployeeId = c.ManagerEmployeeId, checkInDate = c.CheckInDate,
+        periodLabel = c.PeriodLabel, mood = c.Mood.ToString(), wins = c.WinsSummary, challenges = c.ChallengesSummary,
+        status = c.CheckInStatus.ToString(), response = c.ManagerResponse,
+        followUps = c.FollowUps.Count, openFollowUps = c.FollowUps.Count(f => !f.IsCompleted)
+    }), jsonOpts);
+    var idpsJson = System.Text.Json.JsonSerializer.Serialize(Model.Idps.Select(p => new
+    {
+        id = p.Id, employeeId = p.EmployeeId, fiscalYear = p.FiscalYearLabel, goal = p.DevelopmentGoal,
+        status = p.PlanStatus.ToString(), progress = p.ProgressPercent, mentor = p.MentorEmployeeId,
+        competencyId = p.CompetencyCatalogItemId
+    }), jsonOpts);
+    var recognitionJson = System.Text.Json.JsonSerializer.Serialize(Model.Recognition.Select(r => new
+    {
+        id = r.Id, employeeId = r.EmployeeId, awardedBy = r.AwardedByEmployeeId, type = r.AwardType.ToString(),
+        points = r.Points, citation = r.Citation, awardedAtUtc = r.AwardedAtUtc
+    }), jsonOpts);
+    var calibrationJson = System.Text.Json.JsonSerializer.Serialize(Model.Calibration.Select(s => new
+    {
+        id = s.Id, name = s.SessionName, orgUnitId = s.OrgUnitId, facilitator = s.FacilitatorEmployeeId,
+        scheduledAtUtc = s.ScheduledAtUtc, status = s.SessionStatus.ToString(), adjustments = s.Adjustments.Count
+    }), jsonOpts);
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">Employee Experience &amp; Continuous Performance</h1>
+        <p class="bsc-page-subtitle">Lightweight check-ins with manager response and follow-ups, the competency catalog linked to Learning &amp; Growth, Individual Development Plans, recognition, and calibration sessions.</p>
+    </div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <div>
+            <h2 style="margin:0;font-size:16px;">Continuous Check-ins (@Model.CheckIns.Count)</h2>
+            <div style="font-size:12px;color:#64748b;">Employees submit wins, challenges, and support needs; managers respond and add follow-up actions.</div>
+        </div>
+        <permission-guard require-permission="@BscPermissions.CheckInsCreate">
+            <button type="button" id="btnSubmitCheckIn" class="bsc-btn bsc-btn-primary">+ Submit Check-in</button>
+        </permission-guard>
+    </div>
+    <div id="checkInsGrid"></div>
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;" class="ex-two-col">
+    <div class="bsc-grid-card">
+        <div class="bsc-filter-bar">
+            <h2 style="margin:0;font-size:16px;">Individual Development Plans (@Model.Idps.Count)</h2>
+            <permission-guard require-permission="@BscPermissions.IdpManage">
+                <button type="button" id="btnAddIdp" class="bsc-btn bsc-btn-dark">+ New IDP</button>
+            </permission-guard>
+        </div>
+        <div id="idpGrid"></div>
+    </div>
+    <div class="bsc-grid-card">
+        <div class="bsc-filter-bar">
+            <h2 style="margin:0;font-size:16px;">Recognition (@Model.Recognition.Count)</h2>
+            <permission-guard require-permission="@BscPermissions.RecognitionCreate">
+                <button type="button" id="btnGiveRecognition" class="bsc-btn bsc-btn-dark">+ Recognize a Colleague</button>
+            </permission-guard>
+        </div>
+        <div id="recognitionGrid"></div>
+    </div>
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;" class="ex-two-col">
+    <div class="bsc-grid-card">
+        <div class="bsc-filter-bar">
+            <h2 style="margin:0;font-size:16px;">Competency Catalog (@Model.Competencies.Count)</h2>
+            <permission-guard require-permission="@BscPermissions.CompetenciesManage">
+                <button type="button" id="btnAddCompetency" class="bsc-btn bsc-btn-dark">+ New Competency</button>
+            </permission-guard>
+        </div>
+        <div id="competencyGrid"></div>
+        <permission-guard require-permission="@BscPermissions.CompetenciesRate">
+            <div style="border-top:1px solid #e2e8f0;margin-top:12px;padding-top:12px;">
+                <h3 style="font-size:14px;margin:0 0 8px;">Rate a Competency</h3>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <input id="rateEmployee" placeholder="Employee ID" style="padding:6px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;" />
+                    <input id="ratePeriod" type="number" placeholder="Period Id" style="padding:6px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;width:110px;" />
+                    <select id="rateCompetency" style="padding:6px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;">
+                        @foreach (var c in Model.Competencies)
+                        {
+                            <option value="@c.Id">@c.Code — @c.Name</option>
+                        }
+                    </select>
+                    <input id="rateValue" type="number" step="0.5" min="1" max="5" placeholder="1-5" style="padding:6px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;width:80px;" />
+                    <button type="button" id="btnRate" class="bsc-btn bsc-btn-primary" style="padding:6px 12px;font-size:12px;">Rate</button>
+                </div>
+            </div>
+        </permission-guard>
+    </div>
+    <div class="bsc-grid-card">
+        <div class="bsc-filter-bar">
+            <h2 style="margin:0;font-size:16px;">Calibration Sessions (@Model.Calibration.Count)</h2>
+            <permission-guard require-permission="@BscPermissions.CalibrationManage">
+                <button type="button" id="btnAddCalibration" class="bsc-btn bsc-btn-dark">+ New Session</button>
+            </permission-guard>
+        </div>
+        <div id="calibrationGrid"></div>
+    </div>
+</div>
+
+<div id="experiencePopup"></div>
+
+<style> .ex-two-col { grid-template-columns: 1fr 1fr; } @@media (max-width: 900px) { .ex-two-col { grid-template-columns: 1fr; } } </style>
+
+@section Scripts {
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script>
+        (function () {
+            const urls = {
+                checkIns: '@Url.Action("CheckInsJson", "Experience", new { area = "ContinuousReview" })',
+                submitCheckIn: '@Url.Action("SubmitCheckInJson", "Experience", new { area = "ContinuousReview" })',
+                respondCheckIn: '@Url.Action("RespondCheckInJson", "Experience", new { area = "ContinuousReview" })',
+                closeCheckIn: '@Url.Action("CloseCheckInJson", "Experience", new { area = "ContinuousReview" })',
+                competencies: '@Url.Action("CompetenciesJson", "Experience", new { area = "ContinuousReview" })',
+                createCompetency: '@Url.Action("CreateCompetencyJson", "Experience", new { area = "ContinuousReview" })',
+                rate: '@Url.Action("RateCompetencyJson", "Experience", new { area = "ContinuousReview" })',
+                idps: '@Url.Action("IdpsJson", "Experience", new { area = "ContinuousReview" })',
+                createIdp: '@Url.Action("CreateIdpJson", "Experience", new { area = "ContinuousReview" })',
+                idpProgress: '@Url.Action("UpdateIdpProgressJson", "Experience", new { area = "ContinuousReview" })',
+                idpActivate: '@Url.Action("ActivateIdpJson", "Experience", new { area = "ContinuousReview" })',
+                recognition: '@Url.Action("RecognitionJson", "Experience", new { area = "ContinuousReview" })',
+                giveRecognition: '@Url.Action("GiveRecognitionJson", "Experience", new { area = "ContinuousReview" })',
+                calibration: '@Url.Action("CalibrationJson", "Experience", new { area = "ContinuousReview" })',
+                createCalibration: '@Url.Action("CreateCalibrationJson", "Experience", new { area = "ContinuousReview" })',
+                startCalibration: '@Url.Action("StartCalibrationJson", "Experience", new { area = "ContinuousReview" })',
+                adjustCalibration: '@Url.Action("AddCalibrationAdjustmentJson", "Experience", new { area = "ContinuousReview" })',
+                completeCalibration: '@Url.Action("CompleteCalibrationJson", "Experience", new { area = "ContinuousReview" })'
+            };
+            const moodColor = { OnTrack: "#16a34a", NeedsSupport: "#d97706", Blocked: "#dc2626", Excellent: "#2563eb" };
+
+            // --- Check-ins -------------------------------------------------------------
+            const checkIns = @Html.Raw(checkInsJson);
+            const checkInsGrid = $("#checkInsGrid").dxDataGrid({
+                dataSource: checkIns,
+                showBorders: true, rowAlternationEnabled: true, columnAutoWidth: true,
+                paging: { pageSize: 10 }, pager: { showInfo: true },
+                columns: [
+                    { dataField: "employeeId", caption: "Employee", width: 100 },
+                    { dataField: "periodLabel", caption: "Period", width: 110 },
+                    { dataField: "checkInDate", caption: "Date", dataType: "date", width: 100 },
+                    { dataField: "mood", caption: "Mood", width: 120, cellTemplate: (el, o) => el.append(`<span style="color:${moodColor[o.value] || '#334155'};font-weight:600;">${o.value}</span>`) },
+                    { dataField: "wins", caption: "Wins" },
+                    { dataField: "status", caption: "Status", width: 100 },
+                    { dataField: "openFollowUps", caption: "Open Follow-ups", width: 120 },
+                    {
+                        caption: "", width: 190, allowFiltering: false,
+                        cellTemplate: function (el, o) {
+                            const d = o.data;
+                            const buttons = [];
+                            if (d.status === "Submitted") {
+                                buttons.push({ text: "Respond", variant: "primary", permission: "@BscPermissions.CheckInsRespond", onClick: async () => {
+                                    const response = prompt("Manager response (required):", "");
+                                    if (!response) return;
+                                    const res = await window.bscCrud.request(urls.respondCheckIn, { method: "POST", uiAction: "Update", uiEntity: "EmployeeCheckIn", body: { checkInId: d.id, response: response } });
+                                    if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                    window.bscCrud.notifySuccess(res.message); location.reload();
+                                }});
+                            }
+                            if (d.status !== "Closed") {
+                                buttons.push({ text: "Close", variant: "secondary", permission: "@BscPermissions.CheckInsRespond", onClick: async () => {
+                                    const res = await window.bscCrud.request(urls.closeCheckIn + "?id=" + d.id, { method: "POST", uiAction: "Update", uiEntity: "EmployeeCheckIn" });
+                                    if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                    window.bscCrud.notifySuccess(res.message); location.reload();
+                                }});
+                            }
+                            window.bscCrud.createActionButtons(el, buttons);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            $("#btnSubmitCheckIn").on("click", function () {
+                const formData = { checkInDate: new Date(), periodLabel: "", mood: 1, winsSummary: "", challengesSummary: "", supportNeeded: "", managerEmployeeId: "", orgUnitId: null };
+                const popup = $("#experiencePopup").dxPopup({
+                    title: "Submit Continuous Check-in", width: 560, height: "auto", visible: true, dragEnabled: false,
+                    contentTemplate: function () {
+                        const form = $("<div>").dxForm({
+                            formData: formData, colCount: 2,
+                            items: [
+                                { dataField: "checkInDate", label: { text: "Date" }, editorType: "dxDateBox" },
+                                { dataField: "periodLabel", label: { text: "Period (e.g. 2019-07)" } },
+                                { dataField: "mood", label: { text: "How is it going?" }, editorType: "dxSelectBox", editorOptions: { dataSource: [{ id: 1, name: "OnTrack" }, { id: 2, name: "NeedsSupport" }, { id: 3, name: "Blocked" }, { id: 4, name: "Excellent" }], valueExpr: "id", displayExpr: "name" } },
+                                { dataField: "managerEmployeeId", label: { text: "Manager ID (optional)" } },
+                                { dataField: "orgUnitId", label: { text: "Org Unit Id" }, editorType: "dxNumberBox" },
+                                { dataField: "winsSummary", label: { text: "Wins since last check-in" }, editorType: "dxTextArea", colSpan: 2 },
+                                { dataField: "challengesSummary", label: { text: "Challenges" }, editorType: "dxTextArea", colSpan: 2 },
+                                { dataField: "supportNeeded", label: { text: "Support needed" }, editorType: "dxTextArea", colSpan: 2 }
+                            ]
+                        });
+                        const btn = $("<div style='margin-top:12px;text-align:right;'>").dxButton({
+                            text: "Submit", type: "success",
+                            onClick: async function () {
+                                const f = form.dxForm("instance");
+                                if (!f.validate().isValid) return;
+                                const d = f.option("formData");
+                                const res = await window.bscCrud.request(urls.submitCheckIn, {
+                                    method: "POST", uiAction: "Create", uiEntity: "EmployeeCheckIn",
+                                    body: { managerEmployeeId: d.managerEmployeeId || null, orgUnitId: d.orgUnitId, checkInDate: d.checkInDate, periodLabel: d.periodLabel || d.checkInDate, mood: d.mood, winsSummary: d.winsSummary, challengesSummary: d.challengesSummary, supportNeeded: d.supportNeeded || null }
+                                });
+                                if (!res.ok) { window.bscCrud.notifyError(res.error || "Submit failed."); return; }
+                                window.bscCrud.notifySuccess(res.message);
+                                $("#experiencePopup").dxPopup("instance").hide(); location.reload();
+                            }
+                        });
+                        return $("<div>").append(form, btn);
+                    }
+                }).dxPopup("instance");
+                popup.show();
+            });
+
+            // --- IDPs --------------------------------------------------------------------
+            const idps = @Html.Raw(idpsJson);
+            $("#idpGrid").dxDataGrid({
+                dataSource: idps,
+                showBorders: true, columnAutoWidth: true, paging: { pageSize: 6 },
+                columns: [
+                    { dataField: "employeeId", caption: "Employee", width: 100 },
+                    { dataField: "goal", caption: "Development Goal" },
+                    { dataField: "fiscalYear", caption: "FY", width: 90 },
+                    { dataField: "progress", caption: "Progress", width: 130, cellTemplate: (el, o) => el.append(`<div style="background:#e2e8f0;border-radius:4px;height:8px;width:100px;"><div style="background:#16a34a;height:8px;border-radius:4px;width:${o.value}%;"></div></div>`) },
+                    { dataField: "status", caption: "Status", width: 95 },
+                    {
+                        caption: "", width: 190, allowFiltering: false,
+                        cellTemplate: function (el, o) {
+                            const d = o.data;
+                            const buttons = [];
+                            if (d.status === "Draft") buttons.push({ text: "Activate", variant: "primary", permission: "@BscPermissions.IdpManage", onClick: async () => {
+                                const res = await window.bscCrud.request(urls.idpActivate + "?id=" + d.id, { method: "POST", uiAction: "Update", uiEntity: "IndividualDevelopmentPlan" });
+                                if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                window.bscCrud.notifySuccess(res.message); location.reload();
+                            }});
+                            if (d.status !== "Completed" && d.status !== "Cancelled") buttons.push({ text: "Progress", variant: "edit", permission: "@BscPermissions.IdpManage", onClick: async () => {
+                                const pct = parseFloat(prompt("Progress percent (0-100):", String(d.progress)));
+                                if (isNaN(pct)) return;
+                                const notes = prompt("Progress notes (optional):", "") || null;
+                                const res = await window.bscCrud.request(urls.idpProgress, { method: "POST", uiAction: "Update", uiEntity: "IndividualDevelopmentPlan", body: { idpId: d.id, progressPercent: pct, notes: notes } });
+                                if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                window.bscCrud.notifySuccess(res.message); location.reload();
+                            }});
+                            window.bscCrud.createActionButtons(el, buttons);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            $("#btnAddIdp").on("click", function () {
+                const employeeId = prompt("Employee ID:", "");
+                if (!employeeId) return;
+                const goal = prompt("Development goal:", "");
+                const actions = prompt("Planned development actions:", "");
+                if (!goal || !actions) return;
+                const fy = prompt("Fiscal year label:", "2019 EC") || "2019 EC";
+                const mentor = prompt("Mentor employee ID (optional):", "") || null;
+                const competencyId = prompt("Linked competency ID (optional number):", "") || null;
+                const res = window.bscCrud.request(urls.createIdp, { method: "POST", uiAction: "Create", uiEntity: "IndividualDevelopmentPlan", body: { employeeId: employeeId, managerEmployeeId: null, mentorEmployeeId: mentor, competencyId: competencyId ? parseInt(competencyId, 10) : null, fiscalYearLabel: fy, developmentGoal: goal, plannedActions: actions, targetDate: null } })
+                    .then(function (r) { if (r.ok) { window.bscCrud.notifySuccess(r.message); location.reload(); } else window.bscCrud.notifyError(r.error); });
+            });
+
+            // --- Recognition -------------------------------------------------------------
+            const recognition = @Html.Raw(recognitionJson);
+            $("#recognitionGrid").dxDataGrid({
+                dataSource: recognition,
+                showBorders: true, columnAutoWidth: true, paging: { pageSize: 6 },
+                columns: [
+                    { dataField: "employeeId", caption: "Recipient", width: 100 },
+                    { dataField: "type", caption: "Award", width: 130 },
+                    { dataField: "points", caption: "Points", width: 70 },
+                    { dataField: "citation", caption: "Citation" },
+                    { dataField: "awardedBy", caption: "By", width: 100 },
+                    { dataField: "awardedAtUtc", caption: "Date", dataType: "datetime", width: 130 }
+                ]
+            }).dxDataGrid("instance");
+
+            $("#btnGiveRecognition").on("click", async function () {
+                const employeeId = prompt("Recognize employee ID:", "");
+                if (!employeeId) return;
+                const type = prompt("Award type (1 SpotAward, 2 Teamwork, 3 Innovation, 4 CustomerChampion, 5 ServiceExcellence):", "1");
+                const points = parseInt(prompt("Points (0-1000):", "50"), 10);
+                const citation = prompt("Citation:", "");
+                if (!citation) return;
+                const res = await window.bscCrud.request(urls.giveRecognition, { method: "POST", uiAction: "Create", uiEntity: "RecognitionAward", body: { employeeId: employeeId, awardType: parseInt(type, 10), points: points, citation: citation } });
+                if (!res.ok) { window.bscCrud.notifyError(res.error || "Failed."); return; }
+                window.bscCrud.notifySuccess(res.message); location.reload();
+            });
+
+            // --- Competencies --------------------------------------------------------------
+            const competencies = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Competencies.Select(c => new { id = c.Id, code = c.Code, name = c.Name, cluster = c.Cluster, isActive = c.IsActive }), jsonOpts));
+            $("#competencyGrid").dxDataGrid({
+                dataSource: competencies,
+                showBorders: true, columnAutoWidth: true, paging: { pageSize: 6 },
+                columns: [
+                    { dataField: "code", caption: "Code", width: 100 },
+                    { dataField: "name", caption: "Competency" },
+                    { dataField: "cluster", caption: "Cluster", width: 150 },
+                    { dataField: "isActive", caption: "Active", width: 80, cellTemplate: (el, o) => el.append(o.value ? "✔" : "—") }
+                ]
+            }).dxDataGrid("instance");
+
+            $("#btnAddCompetency").on("click", async function () {
+                const code = prompt("Competency code (max 24):", "");
+                if (!code) return;
+                const name = prompt("Competency name:", "");
+                const description = prompt("Description:", "");
+                if (!name || !description) return;
+                const res = await window.bscCrud.request(urls.createCompetency, { method: "POST", uiAction: "Create", uiEntity: "CompetencyCatalogItem", body: { code: code, name: name, nameAm: null, cluster: "Learning & Growth", description: description } });
+                if (!res.ok) { window.bscCrud.notifyError(res.error || "Failed."); return; }
+                window.bscCrud.notifySuccess(res.message); location.reload();
+            });
+
+            $("#btnRate").on("click", async function () {
+                const employeeId = $("#rateEmployee").val().trim();
+                const period = parseInt($("#ratePeriod").val(), 10);
+                const competencyId = parseInt($("#rateCompetency").val(), 10);
+                const rating = parseFloat($("#rateValue").val());
+                if (!employeeId || !period || !rating) { window.bscCrud.notifyError("Employee, period, and a 1-5 rating are required."); return; }
+                const res = await window.bscCrud.request(urls.rate, { method: "POST", uiAction: "Create", uiEntity: "CompetencyRating", body: { employeeId: employeeId, reportingPeriodId: period, competencyId: competencyId, ratingOutOf5: rating } });
+                if (!res.ok) { window.bscCrud.notifyError(res.error || "Rating failed."); return; }
+                window.bscCrud.notifySuccess(res.message);
+            });
+
+            // --- Calibration ------------------------------------------------------------------
+            const calibration = @Html.Raw(calibrationJson);
+            $("#calibrationGrid").dxDataGrid({
+                dataSource: calibration,
+                showBorders: true, columnAutoWidth: true, paging: { pageSize: 6 },
+                columns: [
+                    { dataField: "name", caption: "Session" },
+                    { dataField: "orgUnitId", caption: "Org Unit", width: 90 },
+                    { dataField: "status", caption: "Status", width: 100 },
+                    { dataField: "adjustments", caption: "Adjustments", width: 100 },
+                    { dataField: "scheduledAtUtc", caption: "Scheduled", dataType: "datetime", width: 140 },
+                    {
+                        caption: "", width: 220, allowFiltering: false,
+                        cellTemplate: function (el, o) {
+                            const d = o.data;
+                            const buttons = [];
+                            if (d.status === "Scheduled") buttons.push({ text: "Start", variant: "primary", permission: "@BscPermissions.CalibrationManage", onClick: async () => {
+                                const res = await window.bscCrud.request(urls.startCalibration + "?id=" + d.id, { method: "POST", uiAction: "Update", uiEntity: "CalibrationSession" });
+                                if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                window.bscCrud.notifySuccess(res.message); location.reload();
+                            }});
+                            if (d.status === "InProgress") buttons.push(
+                                { text: "Adjust", variant: "edit", permission: "@BscPermissions.CalibrationManage", onClick: async () => {
+                                    const evaluationId = parseInt(prompt("Evaluation record id:", ""), 10);
+                                    if (!evaluationId) return;
+                                    const original = parseFloat(prompt("Original final score (1-5):", ""));
+                                    const adjusted = parseFloat(prompt("Adjusted final score (1-5, max ±1.0 delta):", ""));
+                                    const justification = prompt("Justification (required):", "");
+                                    if (!justification) { window.bscCrud.notifyError("Justification is required."); return; }
+                                    const res = await window.bscCrud.request(urls.adjustCalibration, { method: "POST", uiAction: "Update", uiEntity: "CalibrationAdjustment", body: { sessionId: d.id, evaluationId: evaluationId, originalScoreOutOf5: original, adjustedScoreOutOf5: adjusted, justification: justification } });
+                                    if (!res.ok) { window.bscCrud.notifyError(res.error || "Adjustment rejected."); return; }
+                                    window.bscCrud.notifySuccess(res.message); location.reload();
+                                }},
+                                { text: "Complete", variant: "secondary", permission: "@BscPermissions.CalibrationManage", onClick: async () => {
+                                    const notes = prompt("Session notes (optional):", "") || null;
+                                    const res = await window.bscCrud.request(urls.completeCalibration, { method: "POST", uiAction: "Update", uiEntity: "CalibrationSession", body: { sessionId: d.id, notes: notes } });
+                                    if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                    window.bscCrud.notifySuccess(res.message); location.reload();
+                                }});
+                            window.bscCrud.createActionButtons(el, buttons);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            $("#btnAddCalibration").on("click", function () {
+                const name = prompt("Session name:", "");
+                if (!name) return;
+                const reportingPeriodId = parseInt(prompt("Reporting period id:", ""), 10);
+                const orgUnitId = parseInt(prompt("Org unit id (scope):", ""), 10);
+                const facilitator = prompt("Facilitator employee ID:", "");
+                if (!reportingPeriodId || !orgUnitId || !facilitator) { window.bscCrud.notifyError("All fields are required."); return; }
+                window.bscCrud.request(urls.createCalibration, { method: "POST", uiAction: "Create", uiEntity: "CalibrationSession", body: { sessionName: name, reportingPeriodId: reportingPeriodId, orgUnitId: orgUnitId, facilitatorEmployeeId: facilitator, scheduledAtUtc: new Date().toISOString() } })
+                    .then(function (r) { if (r.ok) { window.bscCrud.notifySuccess(r.message); location.reload(); } else window.bscCrud.notifyError(r.error); });
+            });
+        })();
+    </script>
+}

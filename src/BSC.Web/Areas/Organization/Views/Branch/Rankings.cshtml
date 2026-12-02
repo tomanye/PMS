@@ -1,0 +1,104 @@
+@using BSC.Shared
+@model BSC.Application.Organization.BranchRankingReportDto
+@inject BSC.Web.Localization.IBscUiLocalizer L
+@{
+    ViewData["Title"] = "Branch Performance League Table";
+    var periods = ViewBag.Periods as IReadOnlyList<object> ?? new List<object>();
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">Branch Performance League Table</h1>
+        <p class="bsc-page-subtitle">Weighted KPI composite per branch for the selected reporting period, ranked within the enterprise scope.</p>
+    </div>
+    <div class="bsc-toolbar-actions">
+        <form method="get" style="display:flex;gap:8px;align-items:center;">
+            <select name="reportingPeriodId" style="padding:8px;border:1px solid #cbd5e1;border-radius:8px;">
+                @foreach (var p in (IEnumerable<dynamic>)ViewBag.Periods)
+                {
+                    <option value="@p.Id" selected="@(p.Id == ViewBag.ReportingPeriodId)">@p.Code (@p.FiscalYearLabel)</option>
+                }
+            </select>
+            <button type="submit" class="bsc-btn bsc-btn-primary">Show Ranking</button>
+        </form>
+    </div>
+</div>
+
+@if (Model is null)
+{
+    <div class="bsc-grid-card" style="text-align:center;padding:32px;color:#64748b;">
+        No reporting periods are configured yet. Create a reporting period under Governance first.
+    </div>
+}
+else
+{
+    <div class="bsc-grid-card">
+        <div class="bsc-filter-bar">
+            <div>
+                <h2 style="margin:0;font-size:16px;">@Model.ScopeLabel — @Model.PlanYearLabel</h2>
+                <div style="font-size:12px;color:#64748b;">
+                    @Model.BranchCount branch(es) ranked · Enterprise average <strong>@Model.EnterpriseAverage%</strong> · Generated @Model.GeneratedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                </div>
+            </div>
+        </div>
+        @if (!Model.Rows.Any())
+        {
+            <div style="text-align:center;padding:28px;color:#64748b;">
+                No branches have KPI records for this period yet. Assign KPI targets and submit performance data to populate the league table.
+            </div>
+        }
+        else
+        {
+            <div id="rankingGrid"></div>
+        }
+    </div>
+}
+
+@section Scripts {
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    @if (Model is not null && Model.Rows.Any())
+    {
+        <script>
+            (function () {
+                const rows = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Rows, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+                $("#rankingGrid").dxDataGrid({
+                    dataSource: rows,
+                    showBorders: true,
+                    rowAlternationEnabled: true,
+                    columnAutoWidth: true,
+                    paging: { pageSize: 20 },
+                    pager: { showPageSizeSelector: true, allowedPageSizes: [20, 50], showInfo: true },
+                    columns: [
+                        { dataField: "rank", caption: "#", width: 60, sortOrder: "asc" },
+                        { dataField: "branchCode", caption: "Code", width: 110 },
+                        { dataField: "branchName", caption: "Branch" },
+                        { dataField: "zoneName", caption: "Zone" },
+                        { dataField: "regionName", caption: "Region" },
+                        { dataField: "kpiCount", caption: "KPIs", width: 70 },
+                        {
+                            dataField: "compositePercent", caption: "Composite %", width: 130,
+                            cellTemplate: function (el, o) {
+                                const color = o.value >= 90 ? "#16a34a" : o.value >= 75 ? "#2563eb" : o.value >= 50 ? "#d97706" : "#dc2626";
+                                el.append(`<strong style="color:${color};">${o.value}%</strong>`);
+                            }
+                        },
+                        { dataField: "tier", caption: "Tier", width: 130 },
+                        { dataField: "percentile", caption: "Percentile", width: 100, cellTemplate: (el, o) => el.append(`P${100 - o.value}`) },
+                        { dataField: "primaryDrivers", caption: "Drivers", visible: false }
+                    ],
+                    summary: {
+                        totalItems: [{
+                            column: "compositePercent",
+                            summaryType: "avg",
+                            displayFormat: "Average: {0}"
+                        }]
+                    }
+                }).dxDataGrid("instance");
+            })();
+        </script>
+    }
+}

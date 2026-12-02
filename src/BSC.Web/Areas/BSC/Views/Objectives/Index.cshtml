@@ -1,0 +1,391 @@
+@using System.Text.Json
+@using BSC.Shared
+@inject BSC.Application.Abstractions.ICurrentUserContext CurrentUser
+@{
+    ViewData["Title"] = "Strategic Objectives";
+    var units = ViewBag.OrgUnits as IReadOnlyList<BSC.Domain.Organization.OrgUnit> ?? [];
+    var maps = ViewBag.Maps as IReadOnlyList<BSC.Application.Scorecard.StrategyMapSummaryDto> ?? [];
+    var employees = ViewBag.Employees as IReadOnlyList<BSC.Domain.Organization.Employee> ?? [];
+    var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+    var employeesJson = JsonSerializer.Serialize(employees.Select(e => new
+    {
+        employeeId = e.EmployeeId,
+        fullName = e.FullName
+    }), jsonOpts);
+
+    var unitsJson = JsonSerializer.Serialize(units.Select(u => new
+    {
+        id = u.Id,
+        label = $"{u.Code} — {u.Name} ({u.HierarchyLevel})",
+        level = (int)u.HierarchyLevel
+    }), jsonOpts);
+
+    var mapsJson = JsonSerializer.Serialize(maps.Select(m => new
+    {
+        id = m.Id,
+        label = $"{m.MapCode} — {m.Title}"
+    }), jsonOpts);
+
+    var perspectivesJson = JsonSerializer.Serialize(Enum.GetValues<PerspectiveKind>().Select(p => new
+    {
+        id = (int)p,
+        name = p.ToString(),
+        label = BscBilingualCatalog.Perspectives.TryGetValue(p, out var meta) ? $"{meta.AmharicName} ({meta.EnglishName})" : p.ToString()
+    }), jsonOpts);
+
+    var levelsJson = JsonSerializer.Serialize(Enum.GetValues<OrgHierarchyLevel>().Select(v => new
+    {
+        id = (int)v,
+        name = v.ToString()
+    }), jsonOpts);
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">Strategic Objectives Register</h1>
+        <p class="bsc-page-subtitle">Manage bilingual strategic objectives across the 4 BSC perspectives (Customer, Financial, Internal Process, Learning &amp; Growth) and cascading levels.</p>
+    </div>
+    <div class="bsc-toolbar-actions">
+        <permission-guard require-permission="@BscPermissions.ObjectivesExport">
+            <button type="button" id="btnExportObjExcel" class="bsc-btn bsc-btn-secondary">Export Excel</button>
+            <button type="button" id="btnExportObjPdf" class="bsc-btn bsc-btn-secondary">Export PDF</button>
+        </permission-guard>
+        <permission-guard require-permission="@BscPermissions.ObjectivesPrint">
+            <button type="button" id="btnPrintObjectives" class="bsc-btn bsc-btn-secondary">Print</button>
+        </permission-guard>
+        <permission-guard require-permission="@BscPermissions.ObjectivesCreate">
+            <button type="button" id="btnAddObjective" class="bsc-btn bsc-btn-primary">+ New Strategic Objective</button>
+        </permission-guard>
+    </div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <div class="bsc-filter-group">
+            <select id="filterPerspective" style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;">
+                <option value="">All Perspectives</option>
+                @foreach (var p in Enum.GetValues<PerspectiveKind>())
+                {
+                    <option value="@((int)p)">@p</option>
+                }
+            </select>
+            <label style="font-size:12px;font-weight:600;color:#475569;display:flex;align-items:center;gap:6px;">
+                <input type="checkbox" id="chkIncludeArchivedObjs" />
+                <span>Include Archived</span>
+            </label>
+        </div>
+        <div class="bsc-filter-group">
+            <button type="button" id="btnRefreshObjectives" class="bsc-btn bsc-btn-secondary">Refresh Grid</button>
+        </div>
+    </div>
+    <div id="objectivesGrid"></div>
+</div>
+
+@section Scripts {
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script src="~/js/bsc-crud.js"></script>
+    <script src="~/js/bsc-strategy-popup.js"></script>
+    <script>
+        (function () {
+            const orgUnits = @Html.Raw(unitsJson);
+            const maps = @Html.Raw(mapsJson);
+            const perspectives = @Html.Raw(perspectivesJson);
+            const levels = @Html.Raw(levelsJson);
+            const employees = @Html.Raw(employeesJson);
+
+            const urls = {
+                list: "@Url.Action("ListJson", "Objectives", new { area = "BSC" })",
+                get: "@Url.Action("GetJson", "Objectives", new { area = "BSC" })",
+                create: "@Url.Action("CreateJson", "Objectives", new { area = "BSC" })",
+                update: "@Url.Action("UpdateJson", "Objectives", new { area = "BSC" })",
+                approve: "@Url.Action("ApproveJson", "Objectives", new { area = "BSC" })",
+                reject: "@Url.Action("RejectJson", "Objectives", new { area = "BSC" })",
+                archive: "@Url.Action("ArchiveJson", "Objectives", new { area = "BSC" })",
+                restore: "@Url.Action("RestoreJson", "Objectives", new { area = "BSC" })",
+                del: "@Url.Action("DeleteJson", "Objectives", new { area = "BSC" })",
+                detail: "@Url.Action("Detail", "Objectives", new { area = "BSC" })"
+            };
+
+            const perspectiveNames = {};
+            perspectives.forEach(p => { perspectiveNames[p.id] = p.label; });
+            const levelNames = {};
+            levels.forEach(l => { levelNames[l.id] = l.name; });
+
+            let selectedPerspective = "";
+            let includeArchived = false;
+
+            const store = window.bscCrud.createDataStore({
+                key: "id",
+                listUrl: () => {
+                    const params = new URLSearchParams();
+                    if (selectedPerspective) params.set("perspective", selectedPerspective);
+                    params.set("includeArchived", String(includeArchived));
+                    return `${urls.list}?${params.toString()}`;
+                }
+            });
+
+            const grid = $("#objectivesGrid").dxDataGrid({
+                dataSource: store,
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                wordWrapEnabled: true,
+                searchPanel: { visible: true, width: 260, placeholder: "Search code, title..." },
+                filterRow: { visible: true },
+                headerFilter: { visible: true },
+                paging: { pageSize: 15 },
+                pager: { showPageSizeSelector: true, allowedPageSizes: [10, 15, 30, 50], showInfo: true },
+                columns: [
+                    { dataField: "code", caption: "Code", width: 110, sortOrder: "asc" },
+                    {
+                        dataField: "title",
+                        caption: "Objective Title",
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            $("<div>").css("fontWeight", "600").text(d.title || "").appendTo(el);
+                            if (d.description) {
+                                $("<div>").css({ fontSize: "12px", color: "#64748b" }).text(d.description).appendTo(el);
+                            }
+                        }
+                    },
+                    {
+                        dataField: "perspective",
+                        caption: "Perspective",
+                        width: 170,
+                        lookup: { dataSource: perspectives, valueExpr: "id", displayExpr: "name" }
+                    },
+                    { dataField: "orgUnitName", caption: "Organizational Unit" },
+                    {
+                        dataField: "hierarchyLevel",
+                        caption: "Tier",
+                        width: 115,
+                        lookup: { dataSource: levels, valueExpr: "id", displayExpr: "name" }
+                    },
+                    { dataField: "weightPercent", caption: "Weight %", width: 90, format: { type: "fixedPoint", precision: 1 } },
+                    {
+                        dataField: "priority",
+                        caption: "Priority",
+                        width: 100,
+                        cellTemplate: function (el, opts) {
+                            const p = opts.data.priority ?? 2;
+                            const map = { 1: ["Low", "badge-priority-low"], 2: ["Medium", "badge-priority-medium"], 3: ["High", "badge-priority-high"], 4: ["Critical", "badge-priority-critical"] };
+                            const entry = map[p] || map[2];
+                            window.bscCrud.renderBadge(el, entry[0], entry[1]);
+                        }
+                    },
+                    {
+                        dataField: "approvalStatus",
+                        caption: "Approval",
+                        width: 105,
+                        cellTemplate: function (el, opts) {
+                            const st = opts.data.approvalStatus ?? 1;
+                            const map = { 1: ["Draft", "badge-draft"], 2: ["Submitted", "badge-submitted"], 3: ["Approved", "badge-ok"], 4: ["Rejected", "badge-off"] };
+                            const entry = map[st] || map[1];
+                            window.bscCrud.renderBadge(el, entry[0], entry[1]);
+                        }
+                    },
+                    { dataField: "kpiCount", caption: "KPIs", width: 70, dataType: "number" },
+                    {
+                        dataField: "actualScorePercent",
+                        caption: "Score / Light",
+                        width: 145,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            const cls = d.trafficLightStatus === "Green" ? "badge-ok" : d.trafficLightStatus === "Amber" ? "badge-risk" : "badge-off";
+                            window.bscCrud.renderBadge(el, `${Number(d.actualScorePercent || 0).toFixed(1)}% (${d.trafficLightStatus})`, cls);
+                        }
+                    },
+                    {
+                        caption: "Actions",
+                        width: 340,
+                        allowFiltering: false,
+                        allowSorting: false,
+                        allowExporting: false,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                {
+                                    text: "Audit",
+                                    variant: "view",
+                                    permission: "@BscPermissions.ObjectivesRead",
+                                    onClick: () => { window.location.href = `${urls.detail}?id=${d.id}`; }
+                                },
+                                {
+                                    text: "View",
+                                    variant: "view",
+                                    permission: "@BscPermissions.ObjectivesRead",
+                                    onClick: () => openViewModal(d.id)
+                                },
+                                {
+                                    text: "Edit",
+                                    variant: "edit",
+                                    permission: "@BscPermissions.ObjectivesUpdate",
+                                    onClick: () => openEditModal(d.id)
+                                },
+                                {
+                                    text: "Approve",
+                                    variant: "success",
+                                    visible: d.approvalStatus !== 3,
+                                    permission: "@BscPermissions.ObjectivesApprove",
+                                    onClick: () => reviewObjective(d, true)
+                                },
+                                {
+                                    text: "Reject",
+                                    variant: "warn",
+                                    visible: d.approvalStatus !== 4,
+                                    permission: "@BscPermissions.ObjectivesReject",
+                                    onClick: () => reviewObjective(d, false)
+                                },
+                                {
+                                    text: d.isArchived ? "Restore" : "Archive",
+                                    variant: d.isArchived ? "success" : "warn",
+                                    permission: "@BscPermissions.ObjectivesDelete",
+                                    onClick: () => toggleArchive(d)
+                                },
+                                {
+                                    text: "Delete",
+                                    variant: "danger",
+                                    permission: "@BscPermissions.ObjectivesDelete",
+                                    onClick: () => deleteObjective(d)
+                                }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            const objectivePopupPermissions = {
+                create: "@BscPermissions.ObjectivesCreate",
+                read: "@BscPermissions.ObjectivesRead",
+                update: "@BscPermissions.ObjectivesUpdate"
+            };
+
+            function openCreateModal() {
+                window.bscStrategyPopup.open({
+                    entityType: "objective",
+                    mode: "create",
+                    saveUrl: urls.create,
+                    permissions: objectivePopupPermissions,
+                    lookups: { maps, orgUnits, perspectives, levels, employees },
+                    onSaved: () => grid.refresh()
+                });
+            }
+
+            function openViewModal(id) {
+                window.bscStrategyPopup.open({
+                    entityType: "objective",
+                    mode: "view",
+                    recordId: id,
+                    getUrl: `${urls.get}?id=${id}`,
+                    saveUrl: urls.update,
+                    permissions: objectivePopupPermissions,
+                    editPermission: "@BscPermissions.ObjectivesUpdate",
+                    lookups: { maps, orgUnits, perspectives, levels, employees },
+                    onSaved: () => grid.refresh()
+                });
+            }
+
+            function openEditModal(id) {
+                window.bscStrategyPopup.open({
+                    entityType: "objective",
+                    mode: "edit",
+                    recordId: id,
+                    getUrl: `${urls.get}?id=${id}`,
+                    saveUrl: urls.update,
+                    permissions: objectivePopupPermissions,
+                    editPermission: "@BscPermissions.ObjectivesUpdate",
+                    lookups: { maps, orgUnits, perspectives, levels, employees },
+                    onSaved: () => grid.refresh()
+                });
+            }
+
+            async function reviewObjective(d, approve) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: approve ? "Approve Strategic Objective" : "Reject Strategic Objective",
+                    messageText: approve
+                        ? `Approve strategic objective "${d.code} — ${d.title}"?`
+                        : `Reject / return strategic objective "${d.code} — ${d.title}" for revision?`
+                });
+                if (!confirmed) return;
+
+                const url = approve ? urls.approve : urls.reject;
+                const res = await window.bscCrud.request(url, {
+                    method: "POST",
+                    body: { id: d.id, comments: approve ? "Approved via Objectives Register." : "Returned for revision." },
+                    loadingMessage: approve ? "Approving Objective..." : "Rejecting Objective..."
+                });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    grid.refresh();
+                }
+            }
+
+            async function toggleArchive(d) {
+                const isRestore = !!d.isArchived;
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: isRestore ? "Restore Strategic Objective" : "Archive Strategic Objective",
+                    messageText: isRestore
+                        ? `Restore objective "${d.code} — ${d.title}"?`
+                        : `Archive objective "${d.code} — ${d.title}"?`
+                });
+                if (!confirmed) return;
+
+                const url = isRestore ? `${urls.restore}?id=${d.id}` : `${urls.archive}?id=${d.id}`;
+                const res = await window.bscCrud.request(url, { method: "POST", loadingMessage: "Updating Objective..." });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    grid.refresh();
+                }
+            }
+
+            async function deleteObjective(d) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Delete Strategic Objective",
+                    messageText: `Permanently delete objective "${d.code} — ${d.title}"?`,
+                    subText: "Deletion is blocked if KPIs, initiatives, risks, or cascade links reference this objective."
+                });
+                if (!confirmed) return;
+
+                const res = await window.bscCrud.request(`${urls.del}?id=${d.id}`, { method: "POST", loadingMessage: "Deleting Objective..." });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    grid.refresh();
+                }
+            }
+
+            $("#btnAddObjective").on("click", openCreateModal);
+            $("#btnRefreshObjectives").on("click", () => grid.refresh());
+            $("#btnExportObjExcel").on("click", () => window.bscCrud.exportDataGridExcel(grid, "BSC_Strategic_Objectives"));
+            $("#btnExportObjPdf").on("click", () => window.bscCrud.exportDataGridPdf(grid, "BSC_Strategic_Objectives", "Strategic Objectives Register"));
+            $("#btnPrintObjectives").on("click", () => {
+                const rows = grid.getDataSource ? (grid.getDataSource().items() || []) : [];
+                window.bscCrud.printRecords("Strategic Objectives Register", [
+                    { field: "code", caption: "Code" },
+                    { field: "title", caption: "Title" },
+                    { field: "perspective", caption: "Perspective", formatter: r => perspectiveNames[r.perspective] || r.perspective },
+                    { field: "orgUnitName", caption: "Org Unit" },
+                    { field: "weightPercent", caption: "Weight %" },
+                    { field: "actualScorePercent", caption: "Actual Score %" }
+                ], rows);
+            });
+            $("#filterPerspective").on("change", function () {
+                selectedPerspective = this.value;
+                grid.refresh();
+            });
+            $("#chkIncludeArchivedObjs").on("change", function () {
+                includeArchived = this.checked;
+                grid.refresh();
+            });
+        })();
+    </script>
+}

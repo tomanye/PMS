@@ -1,0 +1,137 @@
+@using BSC.Shared
+@{
+    ViewData["Title"] = "Bulk Branch Target Assignment";
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">Bulk Branch Target Assignment</h1>
+        <p class="bsc-page-subtitle">Push one quarterly target set to every KPI definition owned by hundreds of branches in a single audited operation, or roll a corporate KPI template out to selected branches.</p>
+    </div>
+</div>
+
+<div class="bsc-grid-card">
+    <h2 style="margin:0 0 8px;font-size:16px;">Mode 1 — Apply targets to existing branch KPI definitions</h2>
+    <p style="margin:0 0 12px;color:#64748b;font-size:12px;">Select a zone (or enter explicit branch IDs), set the quarterly targets, and apply. Existing targets for the plan year are updated; missing ones are created.</p>
+    <form id="bulkForm" style="display:grid;grid-template-columns:repeat(6,minmax(120px,1fr));gap:10px;align-items:end;">
+        @Html.AntiForgeryToken()
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Zone (or blank)
+            <input name="zoneId" type="number" min="1" placeholder="Zone id" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Branch IDs (csv, optional)
+            <input name="branchIds" type="text" placeholder="12,13,14" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Plan Year
+            <input name="planYearLabel" type="text" value="2019 EC" required />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Baseline
+            <input name="baseline" type="number" step="0.0001" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Q1
+            <input name="q1" type="number" step="0.0001" required />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Q2
+            <input name="q2" type="number" step="0.0001" required />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Q3
+            <input name="q3" type="number" step="0.0001" required />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Q4
+            <input name="q4" type="number" step="0.0001" required />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Annual (override)
+            <input name="annualOverride" type="number" step="0.0001" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Responsible Owner
+            <input name="responsibleOwnerName" type="text" />
+        </label>
+        <button type="submit" class="bsc-btn bsc-btn-primary">Apply to Branches</button>
+    </form>
+    <div id="bulkResult" style="margin-top:12px;"></div>
+</div>
+
+<div class="bsc-grid-card">
+    <h2 style="margin:0 0 8px;font-size:16px;">Mode 2 — Roll out a KPI template to branches</h2>
+    <p style="margin:0 0 12px;color:#64748b;font-size:12px;">Creates a per-branch KPI definition (code suffixed with the branch code) plus its quarterly target, based on an existing corporate KPI definition.</p>
+    <form id="templateForm" style="display:grid;grid-template-columns:repeat(6,minmax(120px,1fr));gap:10px;align-items:end;">
+        @Html.AntiForgeryToken()
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Template KPI Definition Id
+            <input name="templateKpiDefinitionId" type="number" min="1" required />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Branch IDs (csv)
+            <input name="branchIdsCsv" type="text" required placeholder="12,13,14" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Plan Year
+            <input name="planYearLabel" type="text" value="2019 EC" required />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Baseline
+            <input name="baseline" type="number" step="0.0001" />
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;">Annual Target
+            <input name="annualOverride" type="number" step="0.0001" />
+        </label>
+        <button type="submit" class="bsc-btn bsc-btn-dark">Roll Out Template</button>
+    </form>
+    <div id="templateResult" style="margin-top:12px;"></div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            const bulkUrl = '@Url.Action("BulkTargetsJson", "Branch", new { area = "Organization" })';
+            const templateUrl = '@Url.Action("RolloutKpiTemplateJson", "Branch", new { area = "Organization" })';
+
+            function renderResult(el, ok, message) {
+                el.html(`<div style="padding:10px;border-radius:8px;font-size:13px;background:${ok ? '#ecfdf5;color:#065f46' : '#fef2f2;color:#991b1b'};border:1px solid ${ok ? '#bbf7d0' : '#fecaca'};">${window.bscCrud.escapeHtml(message)}</div>`);
+            }
+
+            function readForm(form, mapping) {
+                const data = Object.fromEntries(new FormData(form).entries());
+                const out = {};
+                for (const [key, transform] of Object.entries(mapping)) {
+                    const raw = data[key];
+                    if (raw === undefined || raw === "") continue;
+                    out[key] = transform(raw);
+                }
+                return out;
+            }
+
+            $("#bulkForm").on("submit", async function (e) {
+                e.preventDefault();
+                const body = readForm(this, {
+                    zoneId: v => parseInt(v, 10),
+                    planYearLabel: v => v,
+                    baseline: v => parseFloat(v),
+                    q1: v => parseFloat(v),
+                    q2: v => parseFloat(v),
+                    q3: v => parseFloat(v),
+                    q4: v => parseFloat(v),
+                    annualOverride: v => parseFloat(v),
+                    responsibleOwnerName: v => v
+                });
+                const branchIdsCsv = new FormData(this).get("branchIds");
+                if (branchIdsCsv) body.branchIds = branchIdsCsv.split(",").map(x => parseInt(x.trim(), 10)).filter(x => !isNaN(x));
+                const res = await window.bscCrud.request(bulkUrl, { method: "POST", body: body, uiAction: "Assign", uiEntity: "KpiQuarterlyTarget" });
+                renderResult($("#bulkResult"), res.ok, res.ok ? res.message : (res.error || "Bulk assignment failed."));
+            });
+
+            $("#templateForm").on("submit", async function (e) {
+                e.preventDefault();
+                const body = readForm(this, {
+                    templateKpiDefinitionId: v => parseInt(v, 10),
+                    planYearLabel: v => v,
+                    baseline: v => parseFloat(v),
+                    annualOverride: v => parseFloat(v)
+                });
+                const csv = new FormData(this).get("branchIdsCsv");
+                body.branchIds = csv.split(",").map(x => parseInt(x.trim(), 10)).filter(x => !isNaN(x));
+                const res = await window.bscCrud.request(templateUrl, { method: "POST", body: body, uiAction: "Create", uiEntity: "KpiDefinition" });
+                renderResult($("#templateResult"), res.ok, res.ok ? res.message : (res.error || "Template rollout failed."));
+            });
+        })();
+    </script>
+}

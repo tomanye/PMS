@@ -1,0 +1,84 @@
+@model BSC.Application.Analytics.AiPerformanceInsightsDto
+@{
+    ViewData["Title"] = "AI Performance Insights & Forecasting";
+    var units = ViewBag.OrgUnits as IReadOnlyList<BSC.Domain.Organization.OrgUnit> ?? [];
+}
+
+<div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+    <div>
+        <h1 style="margin:0;font-size:20px;">AI-Assisted Performance Insights &amp; Forecasting</h1>
+        <p style="margin:4px 0 0;color:#64748b;font-size:13px;">Active Engine: <strong>@Model.AnalysisProvider</strong></p>
+    </div>
+    <form method="get" style="display:flex;gap:8px;">
+        <select name="orgUnitId" style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+            <option value="">Enterprise-Wide Scope</option>
+            @foreach (var u in units) { <option value="@u.Id" selected="@(ViewBag.SelectedOrgUnitId?.Equals(u.Id) == true)">@u.Name</option> }
+        </select>
+        <button type="submit" style="padding:8px 14px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Analyze Scope</button>
+    </form>
+</div>
+
+<div class="card" style="background:#f8fafc;border-left:4px solid #7c3aed;">
+    <h2 style="margin:0 0 6px;font-size:16px;">Executive Summary</h2>
+    <p style="margin:0;font-size:14px;line-height:1.5;">@Model.ExecutiveSummary</p>
+    <h3 style="margin:14px 0 6px;font-size:14px;">Recommended Governance Actions</h3>
+    <ul style="margin:0;padding-left:20px;font-size:13px;">
+        @foreach (var act in Model.RecommendedActions) { <li>@act</li> }
+    </ul>
+</div>
+
+<div class="card">
+    <h2 style="margin:0 0 10px;font-size:16px;">Statistical Anomaly Detection (Z-Score &amp; Threshold &lt; 60%)</h2>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+            <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                <th style="padding:6px;">KPI</th>
+                <th>Latest Achievement %</th>
+                <th>Historical Mean %</th>
+                <th>Z-Score</th>
+                <th>Severity</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var a in Model.Anomalies)
+            {
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:6px;"><strong>@a.KpiCode</strong> — @a.KpiName</td>
+                    <td>@a.LatestAchievement.ToString("F2")%</td>
+                    <td>@a.HistoricalMean.ToString("F2")%</td>
+                    <td>@a.ZScore.ToString("F2")</td>
+                    <td><span class="badge @(a.Severity == "High" ? "badge-off" : "badge-risk")">@a.Severity</span></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+<div class="card">
+    <h2 style="margin:0 0 10px;font-size:16px;">Next-Period Least-Squares KPI Trend Forecasts</h2>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+            <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                <th style="padding:6px;">KPI</th>
+                <th>Current Achievement %</th>
+                <th>Projected Next Period %</th>
+                <th>Trend Direction</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var f in Model.Forecasts)
+            {
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:6px;"><strong>@f.KpiCode</strong> — @f.KpiName</td>
+                    <td>@f.CurrentAchievement.ToString("F2")%</td>
+                    <td><strong>@f.ProjectedNextPeriodAchievement.ToString("F2")%</strong></td>
+                    <td>
+                        <span class="badge @(f.TrendDirection == "Improving" ? "badge-ok" : f.TrendDirection == "Declining" ? "badge-off" : "badge-risk")">
+                            @f.TrendDirection
+                        </span>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>

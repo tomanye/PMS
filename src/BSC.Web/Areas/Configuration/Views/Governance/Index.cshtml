@@ -1,0 +1,539 @@
+@using System.Text.Json
+@using BSC.Shared
+@model BSC.Web.Areas.Configuration.Controllers.GovernanceIndexVm
+@{
+    ViewData["Title"] = "Governance, Periods & Standard Catalogs";
+    var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    var frequenciesJson = JsonSerializer.Serialize(Enum.GetValues<CycleFrequency>().Select(f => new { id = (int)f, name = f.ToString() }), jsonOpts);
+    var perspectivesJson = JsonSerializer.Serialize(new[]
+    {
+        new { id = "Financial", name = "Financial (የፋይናንስ)" },
+        new { id = "Customer", name = "Customer (ተገልጋይ)" },
+        new { id = "InternalProcess", name = "InternalProcess (የውስጥ አሰራር)" },
+        new { id = "LearningAndGrowth", name = "LearningAndGrowth (የሰው ሃብት ልማት)" }
+    }, jsonOpts);
+    var directionsJson = JsonSerializer.Serialize(new[]
+    {
+        new { id = "HigherIsBetter", name = "HigherIsBetter" },
+        new { id = "LowerIsBetter", name = "LowerIsBetter" },
+        new { id = "RangeTarget", name = "RangeTarget" }
+    }, jsonOpts);
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">Governance, Reporting Periods &amp; Standard Catalogs</h1>
+        <p class="bsc-page-subtitle">Manage reporting calendars, 5-tier rating calibration bands, and reusable Standard Objective &amp; Standard KPI libraries.</p>
+    </div>
+    <div class="bsc-toolbar-actions">
+        <button type="button" id="btnRefreshGovernance" class="bsc-btn bsc-btn-secondary">Refresh All Grids</button>
+    </div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <div>
+            <h2 style="margin:0;font-size:16px;">Reporting Periods</h2>
+            <div style="font-size:12px;color:#64748b;">Fiscal cycles, start/end dates, and open/closed submission locks.</div>
+        </div>
+        <permission-guard require-permission="@BscPermissions.GovernanceCreate">
+            <button type="button" id="btnAddPeriod" class="bsc-btn bsc-btn-primary">+ New Reporting Period</button>
+        </permission-guard>
+    </div>
+    <div id="periodsGrid"></div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <div>
+            <h2 style="margin:0;font-size:16px;">Rating Scale Calibration Bands (1–5)</h2>
+            <div style="font-size:12px;color:#64748b;">Configure score bands, percentage thresholds, labels, and color swatches.</div>
+        </div>
+        <permission-guard require-permission="@BscPermissions.GovernanceCreate">
+            <button type="button" id="btnAddBand" class="bsc-btn bsc-btn-primary">+ Add / Upsert Band</button>
+        </permission-guard>
+    </div>
+    <div id="bandsGrid"></div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <div>
+            <h2 style="margin:0;font-size:16px;">Standard Strategic Objectives Catalog</h2>
+            <div style="font-size:12px;color:#64748b;">Reusable organization-wide strategic objective templates grouped by perspective and theme.</div>
+        </div>
+        <permission-guard require-permission="@BscPermissions.GovernanceCreate">
+            <button type="button" id="btnAddStdObj" class="bsc-btn bsc-btn-primary">+ Add Standard Objective</button>
+        </permission-guard>
+    </div>
+    <div id="stdObjectivesGrid"></div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <div>
+            <h2 style="margin:0;font-size:16px;">Standard KPI Library</h2>
+            <div style="font-size:12px;color:#64748b;">Reusable KPI formulas, units, frequencies, and polarity templates.</div>
+        </div>
+        <permission-guard require-permission="@BscPermissions.GovernanceCreate">
+            <button type="button" id="btnAddStdKpi" class="bsc-btn bsc-btn-primary">+ Add Standard KPI</button>
+        </permission-guard>
+    </div>
+    <div id="stdKpisGrid"></div>
+</div>
+
+@section Scripts {
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script src="~/js/bsc-crud.js"></script>
+    <script>
+        (function () {
+            const frequencies = @Html.Raw(frequenciesJson);
+            const perspectives = @Html.Raw(perspectivesJson);
+            const directions = @Html.Raw(directionsJson);
+
+            const urls = {
+                data: "@Url.Action("DataJson", "Governance", new { area = "Configuration" })",
+                createPeriod: "@Url.Action("CreatePeriodJson", "Governance", new { area = "Configuration" })",
+                updatePeriod: "@Url.Action("UpdatePeriodJson", "Governance", new { area = "Configuration" })",
+                deletePeriod: "@Url.Action("DeletePeriodJson", "Governance", new { area = "Configuration" })",
+                saveBand: "@Url.Action("SaveBandJson", "Governance", new { area = "Configuration" })",
+                deleteBand: "@Url.Action("DeleteBandJson", "Governance", new { area = "Configuration" })",
+                addStdObj: "@Url.Action("AddObjectiveCatalogJson", "Governance", new { area = "Configuration" })",
+                updateStdObj: "@Url.Action("UpdateObjectiveCatalogJson", "Governance", new { area = "Configuration" })",
+                deleteStdObj: "@Url.Action("DeleteObjectiveCatalogJson", "Governance", new { area = "Configuration" })",
+                addStdKpi: "@Url.Action("AddKpiCatalogJson", "Governance", new { area = "Configuration" })",
+                updateStdKpi: "@Url.Action("UpdateKpiCatalogJson", "Governance", new { area = "Configuration" })",
+                deleteStdKpi: "@Url.Action("DeleteKpiCatalogJson", "Governance", new { area = "Configuration" })"
+            };
+
+            let state = { periods: [], ratingBands: [], standardObjectives: [], standardKpis: [] };
+
+            const periodsGrid = $("#periodsGrid").dxDataGrid({
+                dataSource: [],
+                keyExpr: "id",
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                searchPanel: { visible: true, placeholder: "Search periods..." },
+                paging: { pageSize: 10 },
+                columns: [
+                    { dataField: "code", caption: "Code", width: 120 },
+                    { dataField: "name", caption: "Period Name" },
+                    { dataField: "frequency", caption: "Frequency", width: 120, lookup: { dataSource: frequencies, valueExpr: "id", displayExpr: "name" } },
+                    { dataField: "fiscalYearLabel", caption: "Fiscal Year", width: 120 },
+                    { dataField: "startDate", caption: "Start Date", width: 115 },
+                    { dataField: "endDate", caption: "End Date", width: 115 },
+                    {
+                        dataField: "isClosed",
+                        caption: "Status",
+                        width: 105,
+                        cellTemplate: function (el, opts) {
+                            const closed = !!opts.data.isClosed;
+                            window.bscCrud.renderBadge(el, closed ? "Closed" : "Open", closed ? "badge-off" : "badge-ok");
+                        }
+                    },
+                    {
+                        caption: "Actions",
+                        width: 205,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "View", variant: "view", permission: "@BscPermissions.GovernanceRead", onClick: () => viewPeriod(d) },
+                                { text: "Edit", variant: "edit", permission: "@BscPermissions.GovernanceUpdate", onClick: () => editPeriod(d) },
+                                { text: "Delete", variant: "danger", permission: "@BscPermissions.GovernanceDelete", onClick: () => deletePeriod(d) }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            const bandsGrid = $("#bandsGrid").dxDataGrid({
+                dataSource: [],
+                keyExpr: "score",
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                paging: { pageSize: 10 },
+                columns: [
+                    {
+                        dataField: "score",
+                        caption: "Score",
+                        width: 100,
+                        sortOrder: "asc",
+                        cellTemplate: function (el, opts) {
+                            $("<strong>").text(`${opts.data.score} / 5`).appendTo(el);
+                        }
+                    },
+                    {
+                        caption: "Percentage Range",
+                        width: 180,
+                        cellTemplate: function (el, opts) {
+                            const b = opts.data;
+                            const min = b.minPercentInclusive !== null && b.minPercentInclusive !== undefined ? b.minPercentInclusive : "0";
+                            const max = b.maxPercentInclusive !== null && b.maxPercentInclusive !== undefined ? b.maxPercentInclusive : "∞";
+                            $("<span>").addClass("tabular").text(`${min}% — ${max}%`).appendTo(el);
+                        }
+                    },
+                    { dataField: "label", caption: "Band Label" },
+                    {
+                        dataField: "colorHex",
+                        caption: "Swatch",
+                        width: 130,
+                        cellTemplate: function (el, opts) {
+                            $("<span>")
+                                .addClass("badge")
+                                .css({ background: opts.data.colorHex || "#2563eb", color: "#ffffff" })
+                                .text(opts.data.colorHex || "#2563eb")
+                                .appendTo(el);
+                        }
+                    },
+                    {
+                        caption: "Actions",
+                        width: 165,
+                        cellTemplate: function (el, opts) {
+                            const b = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "Edit", variant: "edit", permission: "@BscPermissions.GovernanceUpdate", onClick: () => editBand(b) },
+                                { text: "Delete", variant: "danger", permission: "@BscPermissions.GovernanceDelete", onClick: () => deleteBand(b) }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            const stdObjGrid = $("#stdObjectivesGrid").dxDataGrid({
+                dataSource: [],
+                keyExpr: "id",
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                wordWrapEnabled: true,
+                searchPanel: { visible: true, placeholder: "Search standard objectives..." },
+                paging: { pageSize: 10 },
+                columns: [
+                    { dataField: "perspective", caption: "Perspective", width: 155 },
+                    { dataField: "strategicTheme", caption: "Strategic Theme" },
+                    { dataField: "objectiveName", caption: "Objective Name" },
+                    { dataField: "description", caption: "Description" },
+                    {
+                        caption: "Actions",
+                        width: 205,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "View", variant: "view", permission: "@BscPermissions.GovernanceRead", onClick: () => viewStdObj(d) },
+                                { text: "Edit", variant: "edit", permission: "@BscPermissions.GovernanceUpdate", onClick: () => editStdObj(d) },
+                                { text: "Delete", variant: "danger", permission: "@BscPermissions.GovernanceDelete", onClick: () => deleteStdObj(d) }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            const stdKpiGrid = $("#stdKpisGrid").dxDataGrid({
+                dataSource: [],
+                keyExpr: "id",
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                wordWrapEnabled: true,
+                searchPanel: { visible: true, placeholder: "Search standard KPIs..." },
+                paging: { pageSize: 10 },
+                columns: [
+                    { dataField: "perspective", caption: "Perspective", width: 150 },
+                    { dataField: "kpiName", caption: "KPI Name" },
+                    { dataField: "formula", caption: "Formula" },
+                    { dataField: "unit", caption: "Unit", width: 95 },
+                    { dataField: "frequency", caption: "Frequency", width: 115 },
+                    { dataField: "direction", caption: "Direction", width: 135 },
+                    {
+                        caption: "Actions",
+                        width: 205,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "View", variant: "view", permission: "@BscPermissions.GovernanceRead", onClick: () => viewStdKpi(d) },
+                                { text: "Edit", variant: "edit", permission: "@BscPermissions.GovernanceUpdate", onClick: () => editStdKpi(d) },
+                                { text: "Delete", variant: "danger", permission: "@BscPermissions.GovernanceDelete", onClick: () => deleteStdKpi(d) }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            async function reloadAll() {
+                const res = await window.bscCrud.request(urls.data, { method: "GET", loadingMessage: "Loading governance data..." });
+                if (!res.ok) return;
+                state = res.data || state;
+                periodsGrid.option("dataSource", state.periods || []);
+                bandsGrid.option("dataSource", state.ratingBands || []);
+                stdObjGrid.option("dataSource", state.standardObjectives || []);
+                stdKpiGrid.option("dataSource", state.standardKpis || []);
+            }
+
+            // --- Reporting Periods CRUD ---
+            function createPeriod() {
+                const today = new Date().toISOString().slice(0, 10);
+                window.bscCrud.openFormModal({
+                    title: "Create Reporting Period",
+                    subtitle: "Define reporting period code, cycle frequency, fiscal year, and date range.",
+                    saveUrl: urls.createPeriod,
+                    submitText: "Create Period",
+                    formData: { code: "", name: "", frequency: 2, fiscalYearLabel: "2019 EC", startDate: today, endDate: today },
+                    items: [
+                        { dataField: "code", label: { text: "Period Code" }, isRequired: true, editorOptions: { placeholder: "e.g. 2019-Q1" }, validationRules: [{ type: "required" }] },
+                        { dataField: "name", label: { text: "Period Name" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "frequency", label: { text: "Cycle Frequency" }, editorType: "dxSelectBox", editorOptions: { dataSource: frequencies, valueExpr: "id", displayExpr: "name" } },
+                        { dataField: "fiscalYearLabel", label: { text: "Fiscal Year Label" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "startDate", label: { text: "Start Date" }, isRequired: true, editorType: "dxDateBox", editorOptions: { dateSerializationFormat: "yyyy-MM-dd", type: "date" } },
+                        { dataField: "endDate", label: { text: "End Date" }, isRequired: true, editorType: "dxDateBox", editorOptions: { dateSerializationFormat: "yyyy-MM-dd", type: "date" } }
+                    ],
+                    onSaved: reloadAll
+                });
+            }
+
+            function viewPeriod(d) {
+                window.bscCrud.openDetailModal({
+                    title: `${d.code} — ${d.name}`,
+                    subtitle: d.fiscalYearLabel,
+                    sections: [{
+                        title: "Reporting Period Details",
+                        fields: [
+                            { label: "Code", value: d.code },
+                            { label: "Name", value: d.name },
+                            { label: "Cycle Frequency", value: (frequencies.find(f => f.id === d.frequency) || {}).name || d.frequency },
+                            { label: "Fiscal Year", value: d.fiscalYearLabel },
+                            { label: "Start Date", value: d.startDate },
+                            { label: "End Date", value: d.endDate },
+                            { label: "Submission Status", value: d.isClosed ? "Closed" : "Open", badgeClass: d.isClosed ? "badge-off" : "badge-ok" }
+                        ]
+                    }],
+                    actions: window.bscCrud.can("@BscPermissions.GovernanceUpdate")
+                        ? [{ text: "Edit Period", type: "default", stylingMode: "contained", onClick: () => editPeriod(d) }]
+                        : []
+                });
+            }
+
+            function editPeriod(d) {
+                window.bscCrud.openFormModal({
+                    title: `Edit Reporting Period — ${d.code}`,
+                    saveUrl: urls.updatePeriod,
+                    submitText: "Save Period",
+                    formData: {
+                        id: d.id,
+                        name: d.name,
+                        frequency: d.frequency,
+                        fiscalYearLabel: d.fiscalYearLabel,
+                        startDate: d.startDate,
+                        endDate: d.endDate,
+                        isClosed: !!d.isClosed
+                    },
+                    items: [
+                        { dataField: "name", colSpan: 2, label: { text: "Period Name" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "frequency", label: { text: "Cycle Frequency" }, editorType: "dxSelectBox", editorOptions: { dataSource: frequencies, valueExpr: "id", displayExpr: "name" } },
+                        { dataField: "fiscalYearLabel", label: { text: "Fiscal Year Label" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "startDate", label: { text: "Start Date" }, isRequired: true, editorType: "dxDateBox", editorOptions: { dateSerializationFormat: "yyyy-MM-dd", type: "date" } },
+                        { dataField: "endDate", label: { text: "End Date" }, isRequired: true, editorType: "dxDateBox", editorOptions: { dateSerializationFormat: "yyyy-MM-dd", type: "date" } },
+                        { dataField: "isClosed", colSpan: 2, label: { text: "Close Period (Lock Submissions)" }, editorType: "dxCheckBox" }
+                    ],
+                    onSaved: reloadAll
+                });
+            }
+
+            async function deletePeriod(d) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Delete Reporting Period",
+                    messageText: `Delete reporting period "${d.code} — ${d.name}"?`,
+                    subText: "Deletion is blocked if KPI performance records reference this period."
+                });
+                if (!confirmed) return;
+                const res = await window.bscCrud.request(`${urls.deletePeriod}?id=${d.id}`, { method: "POST" });
+                if (res.ok) { window.bscCrud.notifySuccess(res.data.message); reloadAll(); }
+            }
+
+            // --- Rating Scale Bands CRUD ---
+            function editBand(b) {
+                const isNew = !b;
+                window.bscCrud.openFormModal({
+                    title: isNew ? "Add / Upsert Rating Scale Band" : `Edit Rating Band ${b.score}/5`,
+                    saveUrl: urls.saveBand,
+                    submitText: "Save Band",
+                    formData: b ? { ...b } : { score: 5, minPercentInclusive: 90, maxPercentInclusive: 150, label: "", colorHex: "#16a34a" },
+                    items: [
+                        { dataField: "score", label: { text: "Score (1–5)" }, isRequired: true, editorType: "dxNumberBox", editorOptions: { min: 1, max: 5, readOnly: !isNew }, validationRules: [{ type: "required" }, { type: "range", min: 1, max: 5 }] },
+                        { dataField: "label", label: { text: "Band Label" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "minPercentInclusive", label: { text: "Min % (Inclusive)" }, editorType: "dxNumberBox" },
+                        { dataField: "maxPercentInclusive", label: { text: "Max % (Inclusive)" }, editorType: "dxNumberBox" },
+                        { dataField: "colorHex", colSpan: 2, label: { text: "Badge Color Hex" }, editorOptions: { placeholder: "#16a34a" } }
+                    ],
+                    onSaved: reloadAll
+                });
+            }
+
+            async function deleteBand(b) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Delete Rating Scale Band",
+                    messageText: `Delete rating scale band ${b.score}/5 ("${b.label}")?`
+                });
+                if (!confirmed) return;
+                const res = await window.bscCrud.request(`${urls.deleteBand}?score=${b.score}`, { method: "POST" });
+                if (res.ok) { window.bscCrud.notifySuccess(res.data.message); reloadAll(); }
+            }
+
+            // --- Standard Objectives CRUD ---
+            function createStdObj() {
+                window.bscCrud.openFormModal({
+                    title: "Add Standard Strategic Objective",
+                    saveUrl: urls.addStdObj,
+                    submitText: "Add Standard Objective",
+                    formData: { perspective: "Customer", strategicTheme: "", objectiveName: "", description: "" },
+                    items: [
+                        { dataField: "perspective", label: { text: "BSC Perspective" }, isRequired: true, editorType: "dxSelectBox", editorOptions: { dataSource: perspectives, valueExpr: "id", displayExpr: "name" } },
+                        { dataField: "strategicTheme", label: { text: "Strategic Theme" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "objectiveName", colSpan: 2, label: { text: "Objective Name" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "description", colSpan: 2, label: { text: "Description" }, editorType: "dxTextArea", editorOptions: { minHeight: 65 } }
+                    ],
+                    onSaved: reloadAll
+                });
+            }
+
+            function viewStdObj(d) {
+                window.bscCrud.openDetailModal({
+                    title: d.objectiveName,
+                    subtitle: `${d.perspective} • ${d.strategicTheme}`,
+                    sections: [{
+                        title: "Standard Objective Template",
+                        fields: [
+                            { label: "Perspective", value: d.perspective },
+                            { label: "Strategic Theme", value: d.strategicTheme },
+                            { label: "Objective Name", value: d.objectiveName },
+                            { label: "Description", value: d.description }
+                        ]
+                    }],
+                    actions: window.bscCrud.can("@BscPermissions.GovernanceUpdate")
+                        ? [{ text: "Edit Objective", type: "default", stylingMode: "contained", onClick: () => editStdObj(d) }]
+                        : []
+                });
+            }
+
+            function editStdObj(d) {
+                window.bscCrud.openFormModal({
+                    title: "Edit Standard Strategic Objective",
+                    saveUrl: urls.updateStdObj,
+                    submitText: "Save Changes",
+                    formData: { id: d.id, perspective: d.perspective, strategicTheme: d.strategicTheme, objectiveName: d.objectiveName, description: d.description || "" },
+                    items: [
+                        { dataField: "perspective", label: { text: "BSC Perspective" }, isRequired: true, editorType: "dxSelectBox", editorOptions: { dataSource: perspectives, valueExpr: "id", displayExpr: "name" } },
+                        { dataField: "strategicTheme", label: { text: "Strategic Theme" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "objectiveName", colSpan: 2, label: { text: "Objective Name" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "description", colSpan: 2, label: { text: "Description" }, editorType: "dxTextArea", editorOptions: { minHeight: 65 } }
+                    ],
+                    onSaved: reloadAll
+                });
+            }
+
+            async function deleteStdObj(d) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Delete Standard Objective",
+                    messageText: `Remove "${d.objectiveName}" from the standard objectives catalog?`
+                });
+                if (!confirmed) return;
+                const res = await window.bscCrud.request(`${urls.deleteStdObj}?id=${d.id}`, { method: "POST" });
+                if (res.ok) { window.bscCrud.notifySuccess(res.data.message); reloadAll(); }
+            }
+
+            // --- Standard KPIs CRUD ---
+            function createStdKpi() {
+                window.bscCrud.openFormModal({
+                    title: "Add Standard KPI Template",
+                    saveUrl: urls.addStdKpi,
+                    submitText: "Add Standard KPI",
+                    formData: { perspective: "Customer", kpiName: "", formula: "", unit: "%", frequency: "Quarterly", direction: "HigherIsBetter", description: "" },
+                    items: [
+                        { dataField: "perspective", label: { text: "BSC Perspective" }, isRequired: true, editorType: "dxSelectBox", editorOptions: { dataSource: perspectives, valueExpr: "id", displayExpr: "name" } },
+                        { dataField: "kpiName", label: { text: "KPI Name" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "formula", colSpan: 2, label: { text: "Formula" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "unit", label: { text: "Unit" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "frequency", label: { text: "Frequency" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "direction", colSpan: 2, label: { text: "Direction / Polarity" }, editorType: "dxSelectBox", editorOptions: { dataSource: directions, valueExpr: "id", displayExpr: "name" } },
+                        { dataField: "description", colSpan: 2, label: { text: "Description" }, editorType: "dxTextArea", editorOptions: { minHeight: 65 } }
+                    ],
+                    onSaved: reloadAll
+                });
+            }
+
+            function viewStdKpi(d) {
+                window.bscCrud.openDetailModal({
+                    title: d.kpiName,
+                    subtitle: `${d.perspective} • ${d.unit}`,
+                    sections: [{
+                        title: "Standard KPI Template",
+                        fields: [
+                            { label: "Perspective", value: d.perspective },
+                            { label: "KPI Name", value: d.kpiName },
+                            { label: "Formula", value: d.formula },
+                            { label: "Unit", value: d.unit },
+                            { label: "Frequency", value: d.frequency },
+                            { label: "Direction", value: d.direction },
+                            { label: "Description", value: d.description }
+                        ]
+                    }],
+                    actions: window.bscCrud.can("@BscPermissions.GovernanceUpdate")
+                        ? [{ text: "Edit Standard KPI", type: "default", stylingMode: "contained", onClick: () => editStdKpi(d) }]
+                        : []
+                });
+            }
+
+            function editStdKpi(d) {
+                window.bscCrud.openFormModal({
+                    title: "Edit Standard KPI Template",
+                    saveUrl: urls.updateStdKpi,
+                    submitText: "Save Changes",
+                    formData: {
+                        id: d.id,
+                        perspective: d.perspective,
+                        kpiName: d.kpiName,
+                        formula: d.formula,
+                        unit: d.unit,
+                        frequency: d.frequency,
+                        direction: d.direction,
+                        description: d.description || ""
+                    },
+                    items: [
+                        { dataField: "perspective", label: { text: "BSC Perspective" }, isRequired: true, editorType: "dxSelectBox", editorOptions: { dataSource: perspectives, valueExpr: "id", displayExpr: "name" } },
+                        { dataField: "kpiName", label: { text: "KPI Name" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "formula", colSpan: 2, label: { text: "Formula" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "unit", label: { text: "Unit" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "frequency", label: { text: "Frequency" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "direction", colSpan: 2, label: { text: "Direction / Polarity" }, editorType: "dxSelectBox", editorOptions: { dataSource: directions, valueExpr: "id", displayExpr: "name" } },
+                        { dataField: "description", colSpan: 2, label: { text: "Description" }, editorType: "dxTextArea", editorOptions: { minHeight: 65 } }
+                    ],
+                    onSaved: reloadAll
+                });
+            }
+
+            async function deleteStdKpi(d) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Delete Standard KPI",
+                    messageText: `Remove "${d.kpiName}" from the standard KPI library?`
+                });
+                if (!confirmed) return;
+                const res = await window.bscCrud.request(`${urls.deleteStdKpi}?id=${d.id}`, { method: "POST" });
+                if (res.ok) { window.bscCrud.notifySuccess(res.data.message); reloadAll(); }
+            }
+
+            $("#btnAddPeriod").on("click", createPeriod);
+            $("#btnAddBand").on("click", () => editBand(null));
+            $("#btnAddStdObj").on("click", createStdObj);
+            $("#btnAddStdKpi").on("click", createStdKpi);
+            $("#btnRefreshGovernance").on("click", reloadAll);
+
+            reloadAll();
+        })();
+    </script>
+}
