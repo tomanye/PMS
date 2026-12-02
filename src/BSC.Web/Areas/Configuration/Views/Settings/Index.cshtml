@@ -1,0 +1,1103 @@
+@using System.Text.Json
+@using BSC.Domain.Organization
+@using BSC.Shared
+@inject BSC.Application.Abstractions.ICurrentUserContext CurrentUser
+@inject BSC.Web.Localization.IBscUiLocalizer L
+@model BSC.Web.Areas.Configuration.Controllers.EnterpriseSettingsIndexVm
+@{
+    ViewData["Title"] = L.T("NavSettings");
+    var s = Model.Settings;
+    var activeTab = int.TryParse(ViewBag.ActiveTab as string, out var t) ? t : 0;
+    var canViewOrg = CurrentUser.HasAnyPermission(BscPermissions.OrganizationRead, BscPermissions.SettingsRead);
+    var canViewSettings = CurrentUser.HasPermission(BscPermissions.SettingsRead);
+    var canManageSettings = CurrentUser.HasPermission(BscPermissions.SettingsManageSettings);
+    var canCreateOrg = CurrentUser.HasPermission(BscPermissions.OrganizationCreate);
+    var canUpdateOrg = CurrentUser.HasPermission(BscPermissions.OrganizationUpdate);
+    var canDeleteOrg = CurrentUser.HasPermission(BscPermissions.OrganizationDelete);
+    var canExportOrg = CurrentUser.HasPermission(BscPermissions.OrganizationExport);
+    var canPrintOrg = CurrentUser.HasPermission(BscPermissions.OrganizationPrint);
+    var canViewRbac = CurrentUser.HasPermission(BscPermissions.RbacRead);
+    var canViewRbacTab = canViewRbac || canViewSettings;
+    var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+    var levelsJson = JsonSerializer.Serialize(Enum.GetValues<OrgHierarchyLevel>().Select(v => new { id = (int)v, name = v.ToString() }), jsonOpts);
+
+    var orgUnitsJson = JsonSerializer.Serialize(Model.OrgUnits.Select(u => new
+    {
+        u.Id,
+        u.Code,
+        u.Name,
+        HierarchyLevel = (int)u.HierarchyLevel,
+        LevelName = u.HierarchyLevel.ToString(),
+        OrgUnitType = string.IsNullOrWhiteSpace(u.OrgUnitType) ? OrgUnitTypes.FromLevel(u.HierarchyLevel) : u.OrgUnitType,
+        u.ParentId,
+        u.CostCenter,
+        u.Location,
+        u.IsBranch,
+        u.HeadEmployeeId,
+        IsActive = u.Status == RecordStatus.Active
+    }), jsonOpts);
+
+    var employeesLookupJson = JsonSerializer.Serialize(Model.Employees
+        .Where(e => e.Status == RecordStatus.Active)
+        .Select(e => new { e.EmployeeId, e.FullName, e.OrgUnitId }), jsonOpts);
+
+    var holidaysJson = JsonSerializer.Serialize(Model.Holidays.Select(h => new
+    {
+        h.Id,
+        h.NameAm,
+        h.NameEn,
+        h.EthMonth,
+        MonthName = BscBilingualCatalog.GetMonthAmharicName((EthiopianMonth)h.EthMonth),
+        h.EthDay,
+        h.IsPublicHoliday,
+        h.Notes
+    }), jsonOpts);
+
+    var auditJson = JsonSerializer.Serialize(Model.AuditLogs.Select(a => new
+    {
+        a.Id,
+        a.ActorId,
+        a.EntityName,
+        a.EntityKey,
+        a.ActionType,
+        OccurredAt = L.FormatDate(DateOnly.FromDateTime(a.OccurredAtUtc)) + " " + a.OccurredAtUtc.ToString("HH:mm")
+    }), jsonOpts);
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+    <style>
+        .settings-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+        .settings-field label { display: block; font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 4px; }
+        .settings-field input[type="text"],
+        .settings-field input[type="number"],
+        .settings-field select { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; box-sizing: border-box; }
+        .check-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 13px; }
+        .section-panel { padding: 14px 4px; }
+        .tab-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; }
+        .tab-pill { padding: 7px 12px; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; font-size: 12px; font-weight: 600; cursor: pointer; }
+        .tab-pill.active { background: #0f172a; color: #ffffff; border-color: #0f172a; }
+    </style>
+}
+
+<div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+    <div>
+        <h1 style="margin:0;font-size:20px;">@L.T("NavSettings")</h1>
+        <p style="margin:4px 0 0;color:#64748b;font-size:13px;">
+            10-Module Enterprise Governance Console • Ethiopian Calendar (@Model.TodayEthiopian.AmharicMonthName @Model.TodayEthiopian.Day፣ @Model.TodayEthiopian.Year ዓ.ም / @Model.TodayGregorian.ToString("yyyy-MM-dd")) • Plan 2019
+        </p>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+        <span class="badge badge-good">Pagume @Model.TodayEthiopian.Year EC: @(Model.TodayEthiopian.IsLeapYear ? "6 Days (Leap)" : "5 Days")</span>
+        <span class="badge badge-ok">Fiscal Quarter: Q@(Model.TodayEthiopian.FiscalQuarter)</span>
+    </div>
+</div>
+
+<div class="card">
+    <div class="tab-bar" id="settingsTabs">
+        @if (canViewOrg)
+        {
+            <button type="button" class="tab-pill" data-tab="0">1. Org Structure</button>
+        }
+        @if (canViewSettings)
+        {
+            <button type="button" class="tab-pill" data-tab="1">2. BSC Framework (20/20/40/20)</button>
+            <button type="button" class="tab-pill" data-tab="2">3. KPI Scoring Engine</button>
+            <button type="button" class="tab-pill" data-tab="3">4. Ethiopian Calendar &amp; Periods</button>
+            <button type="button" class="tab-pill" data-tab="4">5. Workflow &amp; Approvals</button>
+        }
+        @if (canViewRbacTab)
+        {
+            <button type="button" class="tab-pill" data-tab="5">6. RBAC Matrix</button>
+        }
+        @if (canViewSettings)
+        {
+            <button type="button" class="tab-pill" data-tab="6">7. Notifications &amp; Alerts</button>
+            <button type="button" class="tab-pill" data-tab="7">8. Localization</button>
+            <button type="button" class="tab-pill" data-tab="8">9. Dashboard &amp; Export</button>
+            <button type="button" class="tab-pill" data-tab="9">10. Data, Audit &amp; Branding</button>
+        }
+    </div>
+
+    <!-- Section 1: Organizational Structure (independent from Master Settings permissions) -->
+    @if (canViewOrg)
+    {
+        <div class="section-panel" data-panel="0">
+            <div class="bsc-filter-bar" style="margin-bottom:12px;">
+                <div>
+                    <h2 style="margin:0;font-size:16px;">1. Organizational Structure Hierarchy (@Model.OrgUnits.Count Units · @Model.Employees.Count Employees)</h2>
+                    <div style="font-size:12px;color:#64748b;">DevExpress 26.1 DataGrid &amp; Hierarchical TreeList with inline + modal CRUD, parent-child hierarchy, column chooser, and export.</div>
+                </div>
+                <div class="bsc-toolbar-actions" style="flex-wrap:wrap;">
+                    <label style="font-size:12px;font-weight:600;color:#475569;display:flex;align-items:center;gap:6px;margin-right:4px;">
+                        <input type="checkbox" id="chkShowInactiveOrgUnits" />
+                        <span>Show Archived</span>
+                    </label>
+                    <button type="button" id="btnOrgViewGrid" class="bsc-btn bsc-btn-dark">Flat DataGrid</button>
+                    <button type="button" id="btnOrgViewTree" class="bsc-btn bsc-btn-secondary">Hierarchy Tree</button>
+                    <button type="button" id="btnOrgColChooser" class="bsc-btn bsc-btn-secondary">Columns</button>
+                    @if (canExportOrg)
+                    {
+                        <button type="button" id="btnExportOrgExcel" class="bsc-btn bsc-btn-secondary">Export Excel</button>
+                    }
+                    @if (canPrintOrg)
+                    {
+                        <button type="button" id="btnExportOrgPdf" class="bsc-btn bsc-btn-secondary">Export PDF</button>
+                        <button type="button" id="btnPrintOrgUnits" class="bsc-btn bsc-btn-secondary">Print</button>
+                    }
+                    <button type="button" id="btnRefreshOrgUnits" class="bsc-btn bsc-btn-secondary">Refresh</button>
+                    @if (canCreateOrg)
+                    {
+                        <button type="button" id="btnAddOrgUnitSettings" class="bsc-btn bsc-btn-primary">+ Add Organizational Unit</button>
+                    }
+                    <a asp-area="Organization" asp-controller="OrgStructure" asp-action="Index" class="bsc-btn bsc-btn-secondary" style="text-decoration:none;">Staff Directory →</a>
+                </div>
+            </div>
+            <div id="settingsOrgUnitsGrid"></div>
+            <div id="settingsOrgUnitsTree" style="display:none;"></div>
+        </div>
+    }
+
+    <!-- Section 6: RBAC Matrix (read-only overview + link to centralized RBAC module) -->
+    @if (canViewRbacTab)
+    {
+        <div class="section-panel" data-panel="5" style="display:none;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+                <h2 style="margin:0;font-size:16px;">6. Role-Based Access Control (RBAC) Governance Matrix</h2>
+                @if (canViewRbac)
+                {
+                    <a asp-area="Configuration" asp-controller="Rbac" asp-action="Index" class="bsc-btn bsc-btn-primary" style="text-decoration:none;">Manage Roles &amp; Permissions (RBAC) →</a>
+                }
+            </div>
+            <table style="width:100%;border-collapse:collapse;font-size:13px;">
+                <thead>
+                    <tr style="border-bottom:2px solid #e2e8f0;text-align:left;color:#475569;">
+                        <th style="padding:8px;">Role</th>
+                        <th>Enterprise Scope</th>
+                        <th>Approve Plans</th>
+                        <th>Configure Settings</th>
+                        <th>Manage Cascading</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var r in Model.RoleMatrix)
+                    {
+                        <tr style="border-bottom:1px solid #f1f5f9;">
+                            <td style="padding:8px;" class="tabular"><strong>@r.RoleName</strong></td>
+                            <td>@r.ScopeDescription</td>
+                            <td><span class="badge @(r.CanApprovePlans ? "badge-ok" : "badge-risk")">@(r.CanApprovePlans ? "Allowed" : "Restricted")</span></td>
+                            <td><span class="badge @(r.CanConfigureSettings ? "badge-ok" : "badge-risk")">@(r.CanConfigureSettings ? "Allowed" : "Read-Only")</span></td>
+                            <td><span class="badge @(r.CanManageCascading ? "badge-ok" : "badge-risk")">@(r.CanManageCascading ? "Allowed" : "View Only")</span></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    @if (canViewSettings)
+    {
+        <!-- Unified Master Settings Form (covers sections 2, 3, 4, 5, 7, 8, 9, 10) -->
+        <form asp-action="SaveSettings" method="post" id="masterSettingsForm">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="activeTab" id="activeTabInput" value="@activeTab" />
+            <fieldset disabled="@(!canManageSettings)" style="border:0;margin:0;padding:0;">
+
+        <!-- Section 2: BSC Framework & Cascading Configuration -->
+        <div class="section-panel" data-panel="1" style="display:none;">
+            <h2 style="margin:0 0 10px;font-size:16px;">2. Four-Perspective Weights &amp; Cascading Strictness</h2>
+            <div class="settings-grid-2" style="margin-bottom:16px;">
+                <label class="check-row">
+                    <input type="checkbox" name="EnforceSamePerspectiveCascade" value="true" checked="@s.EnforceSamePerspectiveCascade" />
+                    <input type="hidden" name="EnforceSamePerspectiveCascade" value="false" />
+                    <span>Enforce Same-Perspective Cascading (ተገልጋይ → ተገልጋይ)</span>
+                </label>
+                <label class="check-row">
+                    <input type="checkbox" name="AllowManyToManyAlignment" value="true" checked="@s.AllowManyToManyAlignment" />
+                    <input type="hidden" name="AllowManyToManyAlignment" value="false" />
+                    <span>Allow Controlled Many-to-Many Alignment</span>
+                </label>
+                <div class="settings-field">
+                    <label>Max Cascade Depth (Tiers)</label>
+                    <input type="number" name="MaxCascadeDepth" min="2" max="8" value="@s.MaxCascadeDepth" />
+                </div>
+            </div>
+        </div>
+
+        <!-- Section 3: KPI Measurement & Scoring Engine -->
+        <div class="section-panel" data-panel="2" style="display:none;">
+            <h2 style="margin:0 0 10px;font-size:16px;">3. KPI Measurement &amp; 5-Tier Scoring Thresholds</h2>
+            <div class="settings-grid-2">
+                <div class="settings-field">
+                    <label>Default Inverse Polarity Mode (Lower Is Better)</label>
+                    <select name="DefaultInverseMode">
+                        <option value="@InverseCalculationMode.Br033LinearInverse" selected="@(s.DefaultInverseMode == InverseCalculationMode.Br033LinearInverse)">BR-033 Linear Inverse ((2*T - A)/|T|)</option>
+                        <option value="@InverseCalculationMode.RatioInverse" selected="@(s.DefaultInverseMode == InverseCalculationMode.RatioInverse)">Ratio Inverse (Target / Actual)</option>
+                    </select>
+                </div>
+                <div class="settings-field">
+                    <label>Max Score Clamp (%)</label>
+                    <input type="number" step="0.01" name="MaxClampPercent" value="@s.MaxClampPercent" />
+                </div>
+                <div class="settings-field">
+                    <label>Excellent Min (%) — እጅግ በጣም ጥሩ</label>
+                    <input type="number" step="0.01" name="ExcellentMinPercent" value="@s.ExcellentMinPercent" />
+                </div>
+                <div class="settings-field">
+                    <label>Good Min (%) — ጥሩ</label>
+                    <input type="number" step="0.01" name="GoodMinPercent" value="@s.GoodMinPercent" />
+                </div>
+                <div class="settings-field">
+                    <label>Satisfactory Min (%) — አጥጋቢ</label>
+                    <input type="number" step="0.01" name="SatisfactoryMinPercent" value="@s.SatisfactoryMinPercent" />
+                </div>
+                <div class="settings-field">
+                    <label>Needs Improvement Min (%) — መሻሻል የሚፈልግ</label>
+                    <input type="number" step="0.01" name="NeedsImprovementMinPercent" value="@s.NeedsImprovementMinPercent" />
+                </div>
+            </div>
+        </div>
+
+        <!-- Section 4: Ethiopian Calendar & Planning Periods -->
+        <div class="section-panel" data-panel="3" style="display:none;">
+            <h2 style="margin:0 0 10px;font-size:16px;">4. Ethiopian Calendar System (13 Months · መስከረም – ጳጉሜ) &amp; Fiscal Year</h2>
+            <div class="settings-grid-2" style="margin-bottom:14px;">
+                <div class="settings-field">
+                    <label>Organization Default Calendar Display Mode</label>
+                    <select name="DefaultCalendarMode">
+                        <option value="@CalendarDisplayMode.EthiopianPrimary" selected="@(s.DefaultCalendarMode == CalendarDisplayMode.EthiopianPrimary)">Ethiopian Primary (የኢትዮጵያ ቀን መቁጠሪያ)</option>
+                        <option value="@CalendarDisplayMode.DualEthiopianGregorian" selected="@(s.DefaultCalendarMode == CalendarDisplayMode.DualEthiopianGregorian)">Dual Mode (Ethiopian + Gregorian)</option>
+                        <option value="@CalendarDisplayMode.GregorianPrimary" selected="@(s.DefaultCalendarMode == CalendarDisplayMode.GregorianPrimary)">Gregorian Primary</option>
+                    </select>
+                </div>
+                <div class="settings-field">
+                    <label>Active Plan Year Label</label>
+                    <input type="text" name="ActivePlanYearLabel" value="@s.ActivePlanYearLabel" />
+                </div>
+                <div class="settings-field">
+                    <label>Fiscal Start Ethiopian Month (Default 11 = ሐምሌ)</label>
+                    <select name="FiscalStartEthMonth">
+                        @foreach (var m in Model.EthiopianMonths)
+                        {
+                            <option value="@((int)m.Month)" selected="@(s.FiscalStartEthMonth == (int)m.Month)">@((int)m.Month). @m.AmharicName (@m.EnglishName)</option>
+                        }
+                    </select>
+                </div>
+                <div class="settings-field">
+                    <label>Fiscal Start Day</label>
+                    <input type="number" min="1" max="30" name="FiscalStartEthDay" value="@s.FiscalStartEthDay" />
+                </div>
+                <div class="settings-field">
+                    <label>Fiscal End Ethiopian Month (Default 10 = ሰኔ)</label>
+                    <select name="FiscalEndEthMonth">
+                        @foreach (var m in Model.EthiopianMonths)
+                        {
+                            <option value="@((int)m.Month)" selected="@(s.FiscalEndEthMonth == (int)m.Month)">@((int)m.Month). @m.AmharicName (@m.EnglishName)</option>
+                        }
+                    </select>
+                </div>
+                <div class="settings-field">
+                    <label>Fiscal End Day</label>
+                    <input type="number" min="1" max="30" name="FiscalEndEthDay" value="@s.FiscalEndEthDay" />
+                </div>
+            </div>
+        </div>
+
+        <!-- Section 5: Workflow & Approval Settings -->
+        <div class="section-panel" data-panel="4" style="display:none;">
+            <h2 style="margin:0 0 10px;font-size:16px;">5. Workflow Gates &amp; Approval Enforcement</h2>
+            <div class="settings-grid-2" style="margin-bottom:14px;">
+                <label class="check-row">
+                    <input type="checkbox" name="RequireMultiLevelPlanApproval" value="true" checked="@s.RequireMultiLevelPlanApproval" />
+                    <input type="hidden" name="RequireMultiLevelPlanApproval" value="false" />
+                    <span>Require Multi-Level Plan Approval (Preparation → Review → Approved → Published)</span>
+                </label>
+                <label class="check-row">
+                    <input type="checkbox" name="RequireEvidenceForKpiApproval" value="true" checked="@s.RequireEvidenceForKpiApproval" />
+                    <input type="hidden" name="RequireEvidenceForKpiApproval" value="false" />
+                    <span>Require Evidence Attachment Before KPI Actual Approval</span>
+                </label>
+            </div>
+            <h3 style="margin:8px 0;font-size:14px;">Configured Window Gates (@Model.WindowGates.Count)</h3>
+            <table style="width:100%;border-collapse:collapse;font-size:12px;">
+                <thead>
+                    <tr style="border-bottom:2px solid #e2e8f0;text-align:left;color:#475569;">
+                        <th style="padding:6px;">Gate Code</th>
+                        <th>Title</th>
+                        <th>Fiscal Year</th>
+                        <th>Window (EC / GC)</th>
+                        <th>Locked</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var g in Model.WindowGates)
+                    {
+                        <tr style="border-bottom:1px solid #f1f5f9;">
+                            <td style="padding:6px;" class="tabular"><strong>@g.GateCode</strong></td>
+                            <td>@g.Title</td>
+                            <td>@g.FiscalYearLabel</td>
+                            <td>@L.FormatDate(DateOnly.FromDateTime(g.OpensAtUtc)) → @L.FormatDate(DateOnly.FromDateTime(g.ClosesAtUtc))</td>
+                            <td>@(g.IsManuallyLocked ? "Locked" : "Open")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Section 7: Notifications & Escalations -->
+        <div class="section-panel" data-panel="6" style="display:none;">
+            <h2 style="margin:0 0 10px;font-size:16px;">7. Notifications, SignalR Alerts &amp; Critical KPI Escalations</h2>
+            <div class="settings-grid-2">
+                <label class="check-row">
+                    <input type="checkbox" name="EmailAlertsEnabled" value="true" checked="@s.EmailAlertsEnabled" />
+                    <input type="hidden" name="EmailAlertsEnabled" value="false" />
+                    <span>Enable Email Alerts for Reviews &amp; PIP SLAs</span>
+                </label>
+                <label class="check-row">
+                    <input type="checkbox" name="InAppAlertsEnabled" value="true" checked="@s.InAppAlertsEnabled" />
+                    <input type="hidden" name="InAppAlertsEnabled" value="false" />
+                    <span>Enable Real-Time SignalR In-App Notifications</span>
+                </label>
+                <label class="check-row">
+                    <input type="checkbox" name="AutoEscalateCriticalKpis" value="true" checked="@s.AutoEscalateCriticalKpis" />
+                    <input type="hidden" name="AutoEscalateCriticalKpis" value="false" />
+                    <span>Auto-Escalate Critical KPIs Below Threshold</span>
+                </label>
+                <div class="settings-field">
+                    <label>Critical Escalation Threshold (%)</label>
+                    <input type="number" step="0.01" name="EscalationThresholdPercent" value="@s.EscalationThresholdPercent" />
+                </div>
+            </div>
+        </div>
+
+        <!-- Section 8: Localization -->
+        <div class="section-panel" data-panel="7" style="display:none;">
+            <h2 style="margin:0 0 10px;font-size:16px;">8. Bilingual Localization (Amharic / English) &amp; Number Format</h2>
+            <div class="settings-grid-2">
+                <div class="settings-field">
+                    <label>Default UI Language</label>
+                    <select name="DefaultLanguage">
+                        <option value="@BscLanguage.Amharic" selected="@(s.DefaultLanguage == BscLanguage.Amharic)">አማርኛ (Amharic Primary)</option>
+                        <option value="@BscLanguage.English" selected="@(s.DefaultLanguage == BscLanguage.English)">English Primary</option>
+                    </select>
+                </div>
+                <div class="settings-field">
+                    <label>Number &amp; Currency Locale</label>
+                    <input type="text" name="NumberFormatLocale" value="@s.NumberFormatLocale" />
+                </div>
+            </div>
+        </div>
+
+        <!-- Section 9: Dashboard & Reporting Defaults -->
+        <div class="section-panel" data-panel="8" style="display:none;">
+            <h2 style="margin:0 0 10px;font-size:16px;">9. Dashboard Lens &amp; Export Format Defaults</h2>
+            <div class="settings-grid-2">
+                <div class="settings-field">
+                    <label>Default Dashboard Lens</label>
+                    <select name="DefaultDashboardLens">
+                        @foreach (var lensOpt in new[] { "Organizational", "KpiTrend", "Objective", "Branch", "Individual" })
+                        {
+                            <option value="@lensOpt" selected="@(s.DefaultDashboardLens == lensOpt)">@lensOpt</option>
+                        }
+                    </select>
+                </div>
+                <div class="settings-field">
+                    <label>Default Export Format</label>
+                    <select name="DefaultExportFormat">
+                        <option value="@ExportFormat.Excel" selected="@(s.DefaultExportFormat == ExportFormat.Excel)">Excel (.xlsx)</option>
+                        <option value="@ExportFormat.Csv" selected="@(s.DefaultExportFormat == ExportFormat.Csv)">CSV (.csv)</option>
+                        <option value="@ExportFormat.Pdf" selected="@(s.DefaultExportFormat == ExportFormat.Pdf)">PDF</option>
+                        <option value="@ExportFormat.HtmlPrintable" selected="@(s.DefaultExportFormat == ExportFormat.HtmlPrintable)">Printable HTML</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <!-- Section 10: Data Management, Audit & System Branding -->
+        <div class="section-panel" data-panel="9" style="display:none;">
+            <h2 style="margin:0 0 10px;font-size:16px;">10. System Branding, Excel Integration &amp; Audit Logs</h2>
+            <div class="settings-grid-2" style="margin-bottom:14px;">
+                <div class="settings-field">
+                    <label>Organization Name (Amharic)</label>
+                    <input type="text" name="OrganizationNameAm" value="@s.OrganizationNameAm" required />
+                </div>
+                <div class="settings-field">
+                    <label>Organization Name (English)</label>
+                    <input type="text" name="OrganizationNameEn" value="@s.OrganizationNameEn" required />
+                </div>
+                <div class="settings-field">
+                    <label>Theme Palette Key</label>
+                    <select name="ThemeKey">
+                        <option value="cobalt-slate" selected="@(s.ThemeKey == "cobalt-slate")">Cobalt &amp; Slate (Enterprise Default)</option>
+                        <option value="emerald-navy" selected="@(s.ThemeKey == "emerald-navy")">Emerald &amp; Navy</option>
+                        <option value="amber-graphite" selected="@(s.ThemeKey == "amber-graphite")">Amber &amp; Graphite</option>
+                    </select>
+                </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
+                <a asp-area="BSC" asp-controller="PlanImport" asp-action="Index" style="padding:7px 12px;background:#0f172a;color:#fff;text-decoration:none;border-radius:6px;font-size:12px;">Open Plan 2019 Excel Import (@Model.ImportBatches.Count batches)</a>
+                <a asp-area="Analytics" asp-controller="Analytics" asp-action="Reports" style="padding:7px 12px;background:#475569;color:#fff;text-decoration:none;border-radius:6px;font-size:12px;">Open Analytics &amp; Export</a>
+                <permission-guard require-any="@BscPermissions.SettingsRead,@BscPermissions.RbacRead">
+                    <a asp-area="Configuration" asp-controller="Audit" asp-action="Index" style="padding:7px 12px;background:#1d4ed8;color:#fff;text-decoration:none;border-radius:6px;font-size:12px;">Open Full Compliance Audit Console</a>
+                    <button type="button" id="btnRefreshSettingsAudit" class="bsc-btn bsc-btn-secondary">Refresh Audit Grid</button>
+                </permission-guard>
+                <permission-guard require-any="@BscPermissions.SettingsManageSettings,@BscPermissions.AnalyticsExport">
+                    <a asp-area="Configuration" asp-controller="Audit" asp-action="ExportCsv" class="bsc-btn bsc-btn-secondary" style="text-decoration:none;">Export Compliance CSV</a>
+                </permission-guard>
+            </div>
+            <div id="settingsAuditGrid"></div>
+        </div>
+
+            </fieldset>
+            @if (canManageSettings)
+            {
+                <div style="margin-top:16px;padding-top:12px;border-top:1px solid #e2e8f0;display:flex;justify-content:flex-end;">
+                    <button type="submit" style="padding:10px 18px;background:#2563eb;color:#fff;border:none;border-radius:6px;font-weight:600;cursor:pointer;">@L.T("SaveSettings")</button>
+                </div>
+            }
+        </form>
+    }
+</div>
+
+<!-- Separate Sub-Forms for Tab 2 (Perspective Weights) and Tab 4 (Ethiopian Calendar Converter & Holidays) -->
+<div class="card section-panel" data-panel="1" style="display:none;">
+    <h2 style="margin:0 0 10px;font-size:16px;">Configure BSC Four-Perspective Weights (Total Must Equal 100%)</h2>
+    <form asp-action="UpdatePerspectiveWeights" method="post" class="settings-grid-2" style="align-items:end;">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="StrategyMapId" value="@Model.SelectedStrategyMapId" />
+        @foreach (var w in Model.PerspectiveWeights)
+        {
+            var fieldName = w.Perspective switch
+            {
+                PerspectiveKind.Customer => "CustomerWeight",
+                PerspectiveKind.Financial => "FinancialWeight",
+                PerspectiveKind.InternalProcess => "InternalProcessWeight",
+                _ => "LearningAndGrowthWeight"
+            };
+            <div class="settings-field">
+                <label>@w.AmharicName (@w.EnglishName) %</label>
+                <input type="number" step="0.01" name="@fieldName" value="@w.WeightPercent" readonly="@(!canManageSettings)" required />
+            </div>
+        }
+        @if (canManageSettings)
+        {
+            <button type="submit" style="padding:9px 14px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Update Perspective Weights</button>
+        }
+    </form>
+</div>
+
+<div class="card section-panel" data-panel="3" style="display:none;">
+    <h2 style="margin:0 0 10px;font-size:16px;">Interactive Ethiopian ↔ Gregorian Date Converter &amp; 13-Month Calendar</h2>
+    <div class="settings-grid-2" style="margin-bottom:16px;">
+        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;">
+            <div style="font-size:12px;font-weight:600;margin-bottom:8px;">Gregorian → Ethiopian Converter</div>
+            <div style="display:flex;gap:8px;">
+                <input type="date" id="convGcInput" value="@Model.TodayGregorian.ToString("yyyy-MM-dd")" style="flex:1;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+                <button type="button" id="convGcBtn" style="padding:7px 12px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Convert</button>
+            </div>
+        </div>
+        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;">
+            <div style="font-size:12px;font-weight:600;margin-bottom:8px;">Ethiopian → Gregorian Converter (Includes 13th Month ጳጉሜ)</div>
+            <div style="display:flex;gap:6px;">
+                <input type="number" id="convEcYear" value="@Model.TodayEthiopian.Year" style="width:80px;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+                <select id="convEcMonth" style="flex:1;padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                    @foreach (var m in Model.EthiopianMonths)
+                    {
+                        <option value="@((int)m.Month)" selected="@(Model.TodayEthiopian.Month == (int)m.Month)">@((int)m.Month). @m.AmharicName</option>
+                    }
+                </select>
+                <input type="number" id="convEcDay" min="1" max="30" value="@Model.TodayEthiopian.Day" style="width:65px;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+                <button type="button" id="convEcBtn" style="padding:7px 12px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;">Convert</button>
+            </div>
+        </div>
+    </div>
+    <div id="convResultBox" style="padding:10px 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;font-size:13px;color:#1e3a8a;margin-bottom:16px;">
+        Today: <strong>@Model.TodayEthiopian.AmharicMonthName @Model.TodayEthiopian.Day፣ @Model.TodayEthiopian.Year ዓ.ም</strong> · Gregorian: <strong>@Model.TodayGregorian.ToString("yyyy-MM-dd")</strong> · Fiscal Quarter: <strong>Q@(Model.TodayEthiopian.FiscalQuarter)</strong>
+    </div>
+
+    <div class="bsc-filter-bar" style="margin-top:8px;">
+        <div>
+            <h3 style="margin:0;font-size:15px;">@L.T("Holidays")</h3>
+            <div style="font-size:12px;color:#64748b;">Ethiopian 13-month holiday calendar (includes Pagume / ጳጉሜ).</div>
+        </div>
+        <div class="bsc-toolbar-actions">
+            <button type="button" id="btnRefreshHolidays" class="bsc-btn bsc-btn-secondary">Refresh</button>
+            @if (canManageSettings)
+            {
+                <button type="button" id="btnAddHoliday" class="bsc-btn bsc-btn-primary">+ Add Holiday</button>
+            }
+        </div>
+    </div>
+    <div id="settingsHolidaysGrid"></div>
+</div>
+
+@section Scripts {
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script src="~/js/bsc-crud.js"></script>
+    <script src="~/js/bsc-strategy-popup.js"></script>
+    <script>
+        (function () {
+            let currentTab = @activeTab;
+            let cachedOrgUnits = @Html.Raw(orgUnitsJson);
+            const orgLevels = @Html.Raw(levelsJson);
+            const employeesLookup = @Html.Raw(employeesLookupJson);
+            const holidays = @Html.Raw(holidaysJson);
+            const audits = @Html.Raw(auditJson);
+            const ethMonths = @Html.Raw(JsonSerializer.Serialize(Model.EthiopianMonths.Select(m => new { id = (int)m.Month, name = $"{(int)m.Month}. {m.AmharicName} ({m.EnglishName})" }), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+
+            const canCreateOrg = window.bscAuth && window.bscAuth.can("@BscPermissions.OrganizationCreate");
+            const canUpdateOrg = window.bscAuth && window.bscAuth.can("@BscPermissions.OrganizationUpdate");
+            const canDeleteOrg = window.bscAuth && window.bscAuth.can("@BscPermissions.OrganizationDelete");
+            const canManageSettings = window.bscAuth && window.bscAuth.can("@BscPermissions.SettingsManageSettings");
+            const orgUnitTypes = window.bscStrategyPopup ? window.bscStrategyPopup.ORG_UNIT_TYPES : ["Organization", "Directorate", "Department", "Section", "Team", "Unit", "Branch", "Individual"];
+
+            function switchTab(idx) {
+                const $targetTab = $(`.tab-pill[data-tab='${idx}']`);
+                if ($targetTab.length === 0) {
+                    const $first = $(".tab-pill").first();
+                    if ($first.length === 0) return;
+                    idx = parseInt($first.data("tab"), 10);
+                }
+                currentTab = idx;
+                $("#activeTabInput").val(idx);
+                $(".tab-pill").removeClass("active");
+                $(`.tab-pill[data-tab='${idx}']`).addClass("active");
+                $(".section-panel").hide();
+                $(`.section-panel[data-panel='${idx}']`).show();
+            }
+
+            $(".tab-pill").on("click", function () {
+                switchTab(parseInt($(this).data("tab"), 10));
+            });
+            switchTab(currentTab);
+
+            const orgUrls = {
+                list: "@Url.Action("OrgUnitsJson", "Settings", new { area = "Configuration" })",
+                get: "@Url.Action("GetOrgUnitJson", "Settings", new { area = "Configuration" })",
+                create: "@Url.Action("CreateOrgUnitJson", "Settings", new { area = "Configuration" })",
+                update: "@Url.Action("UpdateOrgUnitJson", "Settings", new { area = "Configuration" })",
+                del: "@Url.Action("DeleteOrgUnitJson", "Settings", new { area = "Configuration" })"
+            };
+
+            let includeInactiveOrgUnits = false;
+            let orgGrid = null;
+            let orgTreeList = null;
+
+            function parentLookupItems() {
+                return [{ id: null, label: "(Top-Level / None)" }].concat(
+                    (cachedOrgUnits || []).map(u => ({ id: u.id, label: `${u.code} — ${u.name}` }))
+                );
+            }
+
+            const orgUnitStore = new DevExpress.data.CustomStore({
+                key: "id",
+                load: async function () {
+                    const res = await window.bscCrud.request(`${orgUrls.list}?includeInactive=${includeInactiveOrgUnits}`, {
+                        method: "GET",
+                        showLoading: false
+                    });
+                    if (!res.ok) throw new Error(res.error || "Failed to load organizational units.");
+                    cachedOrgUnits = Array.isArray(res.data) ? res.data : [];
+                    return cachedOrgUnits;
+                },
+                insert: async function (values) {
+                    const payload = {
+                        code: String(values.code || "").trim().toUpperCase(),
+                        name: String(values.name || "").trim(),
+                        level: Number(values.hierarchyLevel ?? 5),
+                        orgUnitType: values.orgUnitType || null,
+                        parentId: values.parentId ? Number(values.parentId) : null,
+                        costCenter: String(values.costCenter || "").trim().toUpperCase(),
+                        headEmployeeId: values.headEmployeeId ? String(values.headEmployeeId).trim() : null,
+                        location: values.location ? String(values.location).trim() : null,
+                        isBranch: !!values.isBranch
+                    };
+                    const res = await window.bscCrud.request(orgUrls.create, {
+                        method: "POST",
+                        body: payload,
+                        loadingMessage: "Creating organizational unit..."
+                    });
+                    if (!res.ok) throw new Error(res.error || "Create failed.");
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    if (orgTreeList) orgTreeList.refresh();
+                    return res.data;
+                },
+                update: async function (key, values) {
+                    const current = cachedOrgUnits.find(u => u.id === key) || {};
+                    const merged = Object.assign({}, current, values);
+                    if (merged.parentId && Number(merged.parentId) === Number(key)) {
+                        throw new Error("A unit cannot report to itself.");
+                    }
+                    const payload = {
+                        id: key,
+                        name: String(merged.name || "").trim(),
+                        level: Number(merged.hierarchyLevel ?? 5),
+                        orgUnitType: merged.orgUnitType ? String(merged.orgUnitType).trim() : null,
+                        parentId: merged.parentId ? Number(merged.parentId) : null,
+                        costCenter: String(merged.costCenter || "").trim().toUpperCase(),
+                        headEmployeeId: merged.headEmployeeId ? String(merged.headEmployeeId).trim() : null,
+                        location: merged.location ? String(merged.location).trim() : null,
+                        isBranch: !!merged.isBranch,
+                        isActive: merged.isActive !== false
+                    };
+                    const res = await window.bscCrud.request(orgUrls.update, {
+                        method: "POST",
+                        body: payload,
+                        loadingMessage: "Updating organizational unit..."
+                    });
+                    if (!res.ok) {
+                        throw new Error(res.error || "Update failed.");
+                    }
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    if (orgTreeList) orgTreeList.refresh();
+                },
+                remove: async function (key) {
+                    const res = await window.bscCrud.request(`${orgUrls.del}?id=${encodeURIComponent(key)}`, {
+                        method: "POST",
+                        loadingMessage: "Deleting organizational unit..."
+                    });
+                    if (!res.ok) throw new Error(res.error || "Delete failed.");
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    if (orgTreeList) orgTreeList.refresh();
+                }
+            });
+
+            function buildOrgColumns(isTree) {
+                return [
+                    {
+                        dataField: "code",
+                        caption: "Code",
+                        width: 110,
+                        sortOrder: "asc",
+                        validationRules: [{ type: "required", message: "Code is required." }, { type: "stringLength", max: 32 }]
+                    },
+                    {
+                        dataField: "name",
+                        caption: "Organizational Unit",
+                        minWidth: 190,
+                        validationRules: [{ type: "required", message: "Name is required." }, { type: "stringLength", max: 200 }]
+                    },
+                    {
+                        dataField: "orgUnitType",
+                        caption: "Category",
+                        width: 125,
+                        lookup: { dataSource: orgUnitTypes },
+                        validationRules: [{ type: "required", message: "Category is required." }]
+                    },
+                    {
+                        dataField: "hierarchyLevel",
+                        caption: "Hierarchy Tier",
+                        width: 140,
+                        lookup: { dataSource: orgLevels, valueExpr: "id", displayExpr: "name" },
+                        validationRules: [{ type: "required" }]
+                    },
+                    ...(!isTree ? [{
+                        dataField: "parentId",
+                        caption: "Parent Unit",
+                        width: 175,
+                        lookup: {
+                            dataSource: function () { return parentLookupItems(); },
+                            valueExpr: "id",
+                            displayExpr: "label"
+                        }
+                    }] : []),
+                    {
+                        dataField: "costCenter",
+                        caption: "Cost Center",
+                        width: 110,
+                        validationRules: [{ type: "required", message: "Cost center is required." }]
+                    },
+                    {
+                        dataField: "headEmployeeId",
+                        caption: "Unit Head",
+                        width: 165,
+                        lookup: {
+                            dataSource: [{ employeeId: null, fullName: "(Unassigned)" }].concat(employeesLookup || []),
+                            valueExpr: "employeeId",
+                            displayExpr: function (item) {
+                                return item ? (item.employeeId ? `${item.employeeId} — ${item.fullName}` : item.fullName) : "";
+                            }
+                        }
+                    },
+                    { dataField: "location", caption: "Location", width: 130 },
+                    { dataField: "isBranch", caption: "Branch", width: 80, dataType: "boolean" },
+                    {
+                        dataField: "isActive",
+                        caption: "Status",
+                        width: 95,
+                        dataType: "boolean",
+                        cellTemplate: function (el, opts) {
+                            const active = opts.data.isActive !== false;
+                            window.bscCrud.renderBadge(el, active ? "Active" : "Archived", active ? "badge-ok" : "badge-risk");
+                        }
+                    },
+                    {
+                        caption: "Actions",
+                        width: 195,
+                        allowEditing: false,
+                        allowFiltering: false,
+                        allowSorting: false,
+                        allowExporting: false,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "View", variant: "view", permission: "@BscPermissions.OrganizationRead", onClick: () => openOrgUnitPopup("view", d) },
+                                { text: "Edit", variant: "edit", permission: "@BscPermissions.OrganizationUpdate", onClick: () => openOrgUnitPopup("edit", d) },
+                                { text: "Delete", variant: "danger", permission: "@BscPermissions.OrganizationDelete", onClick: () => deleteOrgUnitFromSettings(d) }
+                            ]);
+                        }
+                    }
+                ];
+            }
+
+            if ($("#settingsOrgUnitsGrid").length) {
+                orgGrid = $("#settingsOrgUnitsGrid").dxDataGrid({
+                    dataSource: orgUnitStore,
+                    showBorders: true,
+                    rowAlternationEnabled: true,
+                    columnAutoWidth: true,
+                    allowColumnResizing: true,
+                    allowColumnReordering: true,
+                    wordWrapEnabled: true,
+                    searchPanel: { visible: true, width: 260, placeholder: "Search org unit code, category, name..." },
+                    filterRow: { visible: true },
+                    headerFilter: { visible: true },
+                    columnChooser: { enabled: true, mode: "select" },
+                    paging: { pageSize: 10 },
+                    pager: { showPageSizeSelector: true, allowedPageSizes: [10, 15, 30, 50], showInfo: true },
+                    editing: {
+                        mode: "row",
+                        allowAdding: !!canCreateOrg,
+                        allowUpdating: !!canUpdateOrg,
+                        allowDeleting: !!canDeleteOrg,
+                        useIcons: true
+                    },
+                    onEditorPreparing: function (e) {
+                        if (e.parentType === "dataRow" && e.dataField === "code" && e.row && !e.row.isNewRow) {
+                            e.editorOptions.readOnly = true;
+                        }
+                    },
+                    columns: buildOrgColumns(false)
+                }).dxDataGrid("instance");
+
+                orgTreeList = $("#settingsOrgUnitsTree").dxTreeList({
+                    dataSource: new DevExpress.data.CustomStore({
+                        key: "id",
+                        loadMode: "raw",
+                        load: async function () {
+                            const res = await window.bscCrud.request(`${orgUrls.list}?includeInactive=${includeInactiveOrgUnits}`, {
+                                method: "GET",
+                                showLoading: false
+                            });
+                            if (!res.ok) throw new Error(res.error || "Failed to load hierarchy tree.");
+                            return Array.isArray(res.data) ? res.data : [];
+                        }
+                    }),
+                    keyExpr: "id",
+                    parentIdExpr: "parentId",
+                    autoExpandAll: true,
+                    showBorders: true,
+                    rowAlternationEnabled: true,
+                    columnAutoWidth: true,
+                    allowColumnResizing: true,
+                    allowColumnReordering: true,
+                    searchPanel: { visible: true, width: 260, placeholder: "Search hierarchy tree..." },
+                    filterRow: { visible: true },
+                    columns: buildOrgColumns(true)
+                }).dxTreeList("instance");
+            }
+
+            function reloadOrgViews() {
+                if (orgGrid) orgGrid.refresh();
+                if (orgTreeList) orgTreeList.refresh();
+            }
+
+            function openOrgUnitPopup(mode, rowData) {
+                window.bscStrategyPopup.open({
+                    entityType: "orgUnit",
+                    mode: mode,
+                    recordId: rowData ? rowData.id : null,
+                    initialData: rowData || null,
+                    getUrl: rowData ? `${orgUrls.get}?id=${rowData.id}` : null,
+                    saveUrl: mode === "create" ? orgUrls.create : orgUrls.update,
+                    permissions: {
+                        create: "@BscPermissions.OrganizationCreate",
+                        read: "@BscPermissions.OrganizationRead",
+                        update: "@BscPermissions.OrganizationUpdate"
+                    },
+                    editPermission: "@BscPermissions.OrganizationUpdate",
+                    lookups: {
+                        orgUnits: cachedOrgUnits,
+                        levels: orgLevels,
+                        employees: employeesLookup
+                    },
+                    onSaved: reloadOrgViews
+                });
+            }
+
+            async function deleteOrgUnitFromSettings(d) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Delete Organizational Unit",
+                    messageText: `Permanently delete organizational unit "${d.code} — ${d.name}"?`,
+                    subText: "Deletion is blocked if child units, employees, objectives, or KPIs depend on this unit."
+                });
+                if (!confirmed) return;
+
+                const res = await window.bscCrud.request(`${orgUrls.del}?id=${d.id}`, {
+                    method: "POST",
+                    loadingMessage: "Deleting Organizational Unit..."
+                });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    reloadOrgViews();
+                }
+            }
+
+            $("#btnAddOrgUnitSettings").on("click", () => openOrgUnitPopup("create", null));
+            $("#btnRefreshOrgUnits").on("click", reloadOrgViews);
+            $("#btnOrgColChooser").on("click", () => orgGrid && orgGrid.showColumnChooser());
+            $("#chkShowInactiveOrgUnits").on("change", function () {
+                includeInactiveOrgUnits = this.checked;
+                reloadOrgViews();
+            });
+            $("#btnOrgViewGrid").on("click", function () {
+                $("#settingsOrgUnitsTree").hide();
+                $("#settingsOrgUnitsGrid").show();
+                $("#btnOrgViewGrid").removeClass("bsc-btn-secondary").addClass("bsc-btn-dark");
+                $("#btnOrgViewTree").removeClass("bsc-btn-dark").addClass("bsc-btn-secondary");
+                if (orgGrid) orgGrid.updateDimensions();
+            });
+            $("#btnOrgViewTree").on("click", function () {
+                $("#settingsOrgUnitsGrid").hide();
+                $("#settingsOrgUnitsTree").show();
+                $("#btnOrgViewTree").removeClass("bsc-btn-secondary").addClass("bsc-btn-dark");
+                $("#btnOrgViewGrid").removeClass("bsc-btn-dark").addClass("bsc-btn-secondary");
+                if (orgTreeList) orgTreeList.refresh();
+            });
+            $("#btnExportOrgExcel").on("click", function () {
+                if (orgGrid) window.bscCrud.exportDataGridExcel(orgGrid, "BSC_Organizational_Structure");
+            });
+            $("#btnExportOrgPdf").on("click", function () {
+                if (orgGrid) window.bscCrud.exportDataGridPdf(orgGrid, "BSC_Organizational_Structure", "Organizational Structure Hierarchy");
+            });
+            $("#btnPrintOrgUnits").on("click", function () {
+                window.bscCrud.printRecords("Organizational Structure Hierarchy", [
+                    { field: "code", caption: "Code" },
+                    { field: "name", caption: "Organizational Unit" },
+                    { field: "orgUnitType", caption: "Category" },
+                    { field: "levelName", caption: "Hierarchy Tier" },
+                    { field: "parentName", caption: "Parent Unit" },
+                    { field: "costCenter", caption: "Cost Center" },
+                    { field: "headEmployeeName", caption: "Unit Head" },
+                    { field: "location", caption: "Location" }
+                ], cachedOrgUnits || []);
+            });
+
+            const holidayUrls = {
+                list: "@Url.Action("HolidaysJson", "Settings", new { area = "Configuration" })",
+                add: "@Url.Action("AddHolidayJson", "Settings", new { area = "Configuration" })",
+                update: "@Url.Action("UpdateHolidayJson", "Settings", new { area = "Configuration" })",
+                del: "@Url.Action("DeleteHolidayJson", "Settings", new { area = "Configuration" })"
+            };
+
+            const holidayStore = window.bscCrud.createDataStore({
+                key: "id",
+                listUrl: () => holidayUrls.list
+            });
+
+            const holidaysGrid = $("#settingsHolidaysGrid").dxDataGrid({
+                dataSource: holidayStore,
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                searchPanel: { visible: true, placeholder: "Search Ethiopian holidays..." },
+                paging: { pageSize: 10 },
+                columns: [
+                    { dataField: "nameAm", caption: "የበዓል ስም (አማርኛ)" },
+                    { dataField: "nameEn", caption: "Holiday Name (English)" },
+                    { dataField: "monthName", caption: "Month (ወር)", width: 130 },
+                    { dataField: "ethDay", caption: "Day (ቀን)", width: 90 },
+                    {
+                        dataField: "isPublicHoliday",
+                        caption: "Public Holiday",
+                        width: 120,
+                        cellTemplate: function (el, opts) {
+                            const pub = !!opts.data.isPublicHoliday;
+                            window.bscCrud.renderBadge(el, pub ? "Public" : "Observance", pub ? "badge-ok" : "badge-good");
+                        }
+                    },
+                    { dataField: "notes", caption: "Notes" },
+                    {
+                        caption: "Actions",
+                        width: 205,
+                        allowFiltering: false,
+                        allowSorting: false,
+                        cellTemplate: function (el, opts) {
+                            const h = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "View", variant: "view", permission: "@BscPermissions.SettingsRead", onClick: () => openViewHolidayModal(h) },
+                                { text: "Edit", variant: "edit", permission: "@BscPermissions.SettingsManageSettings", onClick: () => openEditHolidayModal(h) },
+                                { text: "Delete", variant: "danger", permission: "@BscPermissions.SettingsManageSettings", onClick: () => deleteHoliday(h) }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            function openAddHolidayModal() {
+                window.bscCrud.openFormModal({
+                    title: "Add Ethiopian Calendar Holiday",
+                    subtitle: "Configure bilingual holiday name and Ethiopian month/day (1–13).",
+                    saveUrl: holidayUrls.add,
+                    submitText: "Add Holiday",
+                    formData: {
+                        nameAm: "",
+                        nameEn: "",
+                        ethMonth: 1,
+                        ethDay: 1,
+                        isPublicHoliday: true,
+                        notes: ""
+                    },
+                    items: [
+                        { dataField: "nameAm", label: { text: "የበዓል ስም (አማርኛ)" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "nameEn", label: { text: "Holiday Name (English)" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "ethMonth", label: { text: "Ethiopian Month (ወር)" }, isRequired: true, editorType: "dxSelectBox", editorOptions: { dataSource: ethMonths, valueExpr: "id", displayExpr: "name" } },
+                        { dataField: "ethDay", label: { text: "Ethiopian Day (ቀን)" }, isRequired: true, editorType: "dxNumberBox", editorOptions: { min: 1, max: 30 }, validationRules: [{ type: "required" }, { type: "range", min: 1, max: 30 }] },
+                        { dataField: "isPublicHoliday", colSpan: 2, label: { text: "Official Public Holiday" }, editorType: "dxCheckBox" },
+                        { dataField: "notes", colSpan: 2, label: { text: "Notes" }, editorType: "dxTextArea", editorOptions: { minHeight: 60 } }
+                    ],
+                    onSaved: () => holidaysGrid.refresh()
+                });
+            }
+
+            function openViewHolidayModal(h) {
+                const detailActions = canManageSettings
+                    ? [{ text: "Edit Holiday", type: "default", stylingMode: "contained", onClick: () => openEditHolidayModal(h) }]
+                    : [];
+                window.bscCrud.openDetailModal({
+                    title: `${h.nameAm} / ${h.nameEn}`,
+                    subtitle: `${h.monthName} ${h.ethDay}`,
+                    sections: [{
+                        title: "Ethiopian Holiday Details",
+                        fields: [
+                            { label: "Amharic Name (አማርኛ)", value: h.nameAm },
+                            { label: "English Name", value: h.nameEn },
+                            { label: "Ethiopian Month", value: `${h.monthName} (${h.ethMonth})` },
+                            { label: "Day", value: h.ethDay },
+                            { label: "Type", value: h.isPublicHoliday ? "Official Public Holiday" : "Observance", badgeClass: h.isPublicHoliday ? "badge-ok" : "badge-good" },
+                            { label: "Notes", value: h.notes }
+                        ]
+                    }],
+                    actions: detailActions
+                });
+            }
+
+            function openEditHolidayModal(h) {
+                window.bscCrud.openFormModal({
+                    title: `Edit Holiday — ${h.nameEn}`,
+                    saveUrl: holidayUrls.update,
+                    submitText: "Save Changes",
+                    formData: {
+                        holidayId: h.id,
+                        nameAm: h.nameAm,
+                        nameEn: h.nameEn,
+                        ethMonth: h.ethMonth,
+                        ethDay: h.ethDay,
+                        isPublicHoliday: !!h.isPublicHoliday,
+                        notes: h.notes || ""
+                    },
+                    items: [
+                        { dataField: "nameAm", label: { text: "የበዓል ስም (አማርኛ)" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "nameEn", label: { text: "Holiday Name (English)" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "ethMonth", label: { text: "Ethiopian Month (ወር)" }, isRequired: true, editorType: "dxSelectBox", editorOptions: { dataSource: ethMonths, valueExpr: "id", displayExpr: "name" } },
+                        { dataField: "ethDay", label: { text: "Ethiopian Day (ቀን)" }, isRequired: true, editorType: "dxNumberBox", editorOptions: { min: 1, max: 30 }, validationRules: [{ type: "required" }, { type: "range", min: 1, max: 30 }] },
+                        { dataField: "isPublicHoliday", colSpan: 2, label: { text: "Official Public Holiday" }, editorType: "dxCheckBox" },
+                        { dataField: "notes", colSpan: 2, label: { text: "Notes" }, editorType: "dxTextArea", editorOptions: { minHeight: 60 } }
+                    ],
+                    onSaved: () => holidaysGrid.refresh()
+                });
+            }
+
+            async function deleteHoliday(h) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Delete Ethiopian Holiday",
+                    messageText: `Remove "${h.nameAm} / ${h.nameEn}" (${h.monthName} ${h.ethDay})?`
+                });
+                if (!confirmed) return;
+
+                const res = await window.bscCrud.request(`${holidayUrls.del}?holidayId=${h.id}`, {
+                    method: "POST",
+                    loadingMessage: "Removing Holiday..."
+                });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    holidaysGrid.refresh();
+                }
+            }
+
+            $("#btnAddHoliday").on("click", openAddHolidayModal);
+            $("#btnRefreshHolidays").on("click", () => holidaysGrid.refresh());
+
+            const settingsAuditStore = window.bscCrud.createDataStore({
+                key: "id",
+                listUrl: "@Url.Action("ListJson", "Audit", new { area = "Configuration", take = 100 })"
+            });
+
+            const settingsAuditGrid = $("#settingsAuditGrid").dxDataGrid({
+                dataSource: settingsAuditStore,
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                wordWrapEnabled: true,
+                searchPanel: { visible: true, placeholder: "Search compliance audit log..." },
+                filterRow: { visible: true },
+                paging: { pageSize: 10 },
+                pager: { showPageSizeSelector: true, allowedPageSizes: [10, 20, 50], showInfo: true },
+                columns: [
+                    { dataField: "occurredAtDisplay", caption: "Timestamp", width: 190, sortOrder: "desc" },
+                    { dataField: "actorId", caption: "User ID", width: 115 },
+                    { dataField: "source", caption: "Source", width: 95 },
+                    { dataField: "actionType", caption: "Action", width: 105 },
+                    { dataField: "entityName", caption: "Entity", width: 145 },
+                    { dataField: "entityKey", caption: "Key", width: 90 },
+                    { dataField: "summary", caption: "Compliance Summary", minWidth: 200 }
+                ]
+            }).dxDataGrid("instance");
+
+            $("#btnRefreshSettingsAudit").on("click", () => settingsAuditGrid.refresh());
+
+            function renderConv(data) {
+                const $box = $("#convResultBox").empty();
+                $box.append(document.createTextNode("Ethiopian: "));
+                $("<strong>").text(data.ethiopianAmharic || "").appendTo($box);
+                $box.append(document.createTextNode(` (${data.ethiopianNumeric || ""}) · English: `));
+                $("<strong>").text(data.ethiopianEnglish || "").appendTo($box);
+                $box.append(document.createTextNode(" · Gregorian: "));
+                $("<strong>").text(data.gregorian || "").appendTo($box);
+                $box.append(document.createTextNode(" · Fiscal Quarter: "));
+                $("<strong>").text(data.fiscalQuarter || "").appendTo($box);
+                $box.append(document.createTextNode(" · Pagume Days: "));
+                $("<strong>").text(String(data.pagumeDays ?? "")).appendTo($box);
+            }
+
+            $("#convGcBtn").on("click", function () {
+                const gc = $("#convGcInput").val();
+                $.getJSON("@Url.Action("ConvertDate", "Settings", new { area = "Configuration" })", { gregorianDate: gc }, renderConv);
+            });
+
+            $("#convEcBtn").on("click", function () {
+                $.getJSON("@Url.Action("ConvertDate", "Settings", new { area = "Configuration" })", {
+                    ethYear: $("#convEcYear").val(),
+                    ethMonth: $("#convEcMonth").val(),
+                    ethDay: $("#convEcDay").val()
+                }, renderConv);
+            });
+        })();
+    </script>
+}

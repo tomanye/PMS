@@ -1,0 +1,274 @@
+@using System.Text.Json
+@using BSC.Domain.Scorecard
+@using BSC.Shared
+@{
+    ViewData["Title"] = "Strategic Risks & Mitigations";
+    var objectives = ViewBag.Objectives as IReadOnlyList<StrategicObjective> ?? [];
+    var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+    var objectivesJson = JsonSerializer.Serialize(objectives.Select(o => new
+    {
+        id = o.Id,
+        label = $"{o.Code} — {o.Title}"
+    }), jsonOpts);
+
+    var severitiesJson = JsonSerializer.Serialize(Enum.GetValues<RiskSeverity>().Select(s => new { id = (int)s, name = s.ToString() }), jsonOpts);
+    var riskStatusesJson = JsonSerializer.Serialize(Enum.GetValues<RiskStatus>().Select(s => new { id = (int)s, name = s.ToString() }), jsonOpts);
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">Strategic Risks, Issues &amp; Corrective Actions</h1>
+        <p class="bsc-page-subtitle">Log strategic blockers, track severity and mitigation plans, and resolve corrective actions tied to BSC objectives.</p>
+    </div>
+    <div class="bsc-toolbar-actions">
+        <permission-guard require-permission="@BscPermissions.RisksCreate">
+            <button type="button" id="btnAddRisk" class="bsc-btn bsc-btn-primary">+ Log Strategic Risk</button>
+        </permission-guard>
+    </div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <div class="bsc-filter-group">
+            <label style="font-size:12px;font-weight:600;color:#475569;display:flex;align-items:center;gap:6px;">
+                <input type="checkbox" id="chkIncludeArchivedRisks" />
+                <span>Include Archived Risks</span>
+            </label>
+        </div>
+        <div class="bsc-filter-group">
+            <button type="button" id="btnRefreshRisks" class="bsc-btn bsc-btn-secondary">Refresh Grid</button>
+        </div>
+    </div>
+    <div id="risksGrid"></div>
+</div>
+
+@section Scripts {
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script src="~/js/bsc-crud.js"></script>
+    <script>
+        (function () {
+            const objectives = @Html.Raw(objectivesJson);
+            const severities = @Html.Raw(severitiesJson);
+            const riskStatuses = @Html.Raw(riskStatusesJson);
+
+            const urls = {
+                list: "@Url.Action("ListJson", "Risks", new { area = "BSC" })",
+                create: "@Url.Action("CreateJson", "Risks", new { area = "BSC" })",
+                update: "@Url.Action("UpdateJson", "Risks", new { area = "BSC" })",
+                archive: "@Url.Action("ArchiveJson", "Risks", new { area = "BSC" })",
+                del: "@Url.Action("DeleteJson", "Risks", new { area = "BSC" })"
+            };
+
+            const lookupName = (arr, id) => (arr.find(x => x.id === id) || {}).name || id;
+            let includeArchived = false;
+
+            const store = window.bscCrud.createDataStore({
+                key: "id",
+                listUrl: () => `${urls.list}?includeArchived=${includeArchived}`
+            });
+
+            const grid = $("#risksGrid").dxDataGrid({
+                dataSource: store,
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                wordWrapEnabled: true,
+                searchPanel: { visible: true, width: 260, placeholder: "Search risk title, mitigation..." },
+                filterRow: { visible: true },
+                headerFilter: { visible: true },
+                paging: { pageSize: 15 },
+                pager: { showPageSizeSelector: true, allowedPageSizes: [10, 15, 30], showInfo: true },
+                columns: [
+                    { dataField: "objectiveTitle", caption: "Aligned Objective" },
+                    { dataField: "title", caption: "Risk / Issue Title" },
+                    {
+                        dataField: "severity",
+                        caption: "Severity",
+                        width: 120,
+                        lookup: { dataSource: severities, valueExpr: "id", displayExpr: "name" },
+                        cellTemplate: function (el, opts) {
+                            const sev = opts.data.severity;
+                            const label = lookupName(severities, sev);
+                            window.bscCrud.renderBadge(el, label, sev >= 3 ? "badge-off" : "badge-risk");
+                        }
+                    },
+                    {
+                        dataField: "riskStatus",
+                        caption: "Status",
+                        width: 120,
+                        lookup: { dataSource: riskStatuses, valueExpr: "id", displayExpr: "name" }
+                    },
+                    { dataField: "mitigationPlan", caption: "Mitigation Plan" },
+                    { dataField: "correctiveAction", caption: "Corrective Action" },
+                    { dataField: "ownerEmployeeId", caption: "Owner ID", width: 110 },
+                    {
+                        caption: "Actions",
+                        width: 245,
+                        allowFiltering: false,
+                        allowSorting: false,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "View", variant: "view", permission: "@BscPermissions.RisksRead", onClick: () => openViewModal(d) },
+                                { text: "Edit", variant: "edit", permission: "@BscPermissions.RisksUpdate", onClick: () => openEditModal(d) },
+                                { text: "Archive", variant: "warn", permission: "@BscPermissions.RisksDelete", onClick: () => archiveRisk(d) },
+                                { text: "Delete", variant: "danger", permission: "@BscPermissions.RisksDelete", onClick: () => deleteRisk(d) }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            function openCreateModal() {
+                const defaultObj = objectives[0] || { id: 1 };
+                window.bscCrud.openFormModal({
+                    title: "Log Strategic Risk or Issue",
+                    subtitle: "Associate risk with a strategic objective and define mitigation controls.",
+                    saveUrl: urls.create,
+                    submitText: "Log Risk",
+                    formData: {
+                        objectiveId: defaultObj.id,
+                        title: "",
+                        severity: 2,
+                        ownerEmployeeId: "",
+                        mitigationPlan: "",
+                        correctiveAction: ""
+                    },
+                    items: [
+                        {
+                            dataField: "objectiveId",
+                            colSpan: 2,
+                            label: { text: "Aligned Objective" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: objectives, valueExpr: "id", displayExpr: "label", searchEnabled: true },
+                            validationRules: [{ type: "required" }]
+                        },
+                        { dataField: "title", colSpan: 2, label: { text: "Risk / Issue Title" }, isRequired: true, validationRules: [{ type: "required" }, { type: "stringLength", max: 250 }] },
+                        {
+                            dataField: "severity",
+                            label: { text: "Severity" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: severities, valueExpr: "id", displayExpr: "name" }
+                        },
+                        { dataField: "ownerEmployeeId", label: { text: "Risk Owner Employee ID" } },
+                        { dataField: "mitigationPlan", colSpan: 2, label: { text: "Mitigation Plan" }, editorType: "dxTextArea", editorOptions: { minHeight: 68 } },
+                        { dataField: "correctiveAction", colSpan: 2, label: { text: "Immediate Corrective Action" }, editorType: "dxTextArea", editorOptions: { minHeight: 68 } }
+                    ],
+                    onSaved: () => grid.refresh()
+                });
+            }
+
+            function openViewModal(d) {
+                window.bscCrud.openDetailModal({
+                    title: d.title,
+                    subtitle: d.objectiveTitle,
+                    sections: [
+                        {
+                            title: "Risk Assessment & Mitigation",
+                            fields: [
+                                { label: "Aligned Objective", value: d.objectiveTitle },
+                                { label: "Severity", value: lookupName(severities, d.severity), badgeClass: d.severity >= 3 ? "badge-off" : "badge-risk" },
+                                { label: "Risk Status", value: lookupName(riskStatuses, d.riskStatus), badgeClass: "badge-good" },
+                                { label: "Owner Employee ID", value: d.ownerEmployeeId },
+                                { label: "Mitigation Plan", value: d.mitigationPlan },
+                                { label: "Corrective Action", value: d.correctiveAction }
+                            ]
+                        }
+                    ],
+                    actions: window.bscCrud.can("@BscPermissions.RisksUpdate") ? [
+                        { text: "Edit Risk", type: "default", stylingMode: "contained", onClick: () => openEditModal(d) }
+                    ] : []
+                });
+            }
+
+            function openEditModal(d) {
+                window.bscCrud.openFormModal({
+                    title: "Edit Strategic Risk",
+                    subtitle: d.objectiveTitle,
+                    saveUrl: urls.update,
+                    submitText: "Save Changes",
+                    formData: {
+                        id: d.id,
+                        objectiveId: d.objectiveId,
+                        title: d.title,
+                        severity: d.severity,
+                        status: d.riskStatus,
+                        mitigationPlan: d.mitigationPlan || "",
+                        correctiveAction: d.correctiveAction || "",
+                        ownerEmployeeId: d.ownerEmployeeId || ""
+                    },
+                    items: [
+                        {
+                            dataField: "objectiveId",
+                            colSpan: 2,
+                            label: { text: "Aligned Objective" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: objectives, valueExpr: "id", displayExpr: "label", searchEnabled: true }
+                        },
+                        { dataField: "title", colSpan: 2, label: { text: "Risk / Issue Title" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        {
+                            dataField: "severity",
+                            label: { text: "Severity" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: severities, valueExpr: "id", displayExpr: "name" }
+                        },
+                        {
+                            dataField: "status",
+                            label: { text: "Status" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: riskStatuses, valueExpr: "id", displayExpr: "name" }
+                        },
+                        { dataField: "ownerEmployeeId", colSpan: 2, label: { text: "Risk Owner Employee ID" } },
+                        { dataField: "mitigationPlan", colSpan: 2, label: { text: "Mitigation Plan" }, editorType: "dxTextArea", editorOptions: { minHeight: 68 } },
+                        { dataField: "correctiveAction", colSpan: 2, label: { text: "Immediate Corrective Action" }, editorType: "dxTextArea", editorOptions: { minHeight: 68 } }
+                    ],
+                    onSaved: () => grid.refresh()
+                });
+            }
+
+            async function archiveRisk(d) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Archive Strategic Risk",
+                    messageText: `Archive risk "${d.title}"?`
+                });
+                if (!confirmed) return;
+
+                const res = await window.bscCrud.request(`${urls.archive}?id=${d.id}`, { method: "POST", loadingMessage: "Archiving Risk..." });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    grid.refresh();
+                }
+            }
+
+            async function deleteRisk(d) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Delete Strategic Risk",
+                    messageText: `Permanently delete risk "${d.title}"?`
+                });
+                if (!confirmed) return;
+
+                const res = await window.bscCrud.request(`${urls.del}?id=${d.id}`, { method: "POST", loadingMessage: "Deleting Risk..." });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    grid.refresh();
+                }
+            }
+
+            $("#btnAddRisk").on("click", openCreateModal);
+            $("#btnRefreshRisks").on("click", () => grid.refresh());
+            $("#chkIncludeArchivedRisks").on("change", function () {
+                includeArchived = this.checked;
+                grid.refresh();
+            });
+        })();
+    </script>
+}

@@ -1,0 +1,54 @@
+@model IReadOnlyList<BSC.Web.Areas.Communications.Controllers.NotificationVm>
+@{
+    ViewData["Title"] = "Notifications & Escalations";
+    var unreadOnly = ViewBag.UnreadOnly as bool? ?? false;
+}
+<div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+        <h1 style="margin:0;font-size:20px;">Governance Notifications &amp; SLA Escalations (@Model.Count)</h1>
+        <div style="display:flex;gap:8px;">
+            <a asp-action="Index" asp-route-unreadOnly="false" style="padding:6px 12px;border-radius:6px;text-decoration:none;font-size:13px;background:@(!unreadOnly ? "#0f172a" : "#e2e8f0");color:@(!unreadOnly ? "#ffffff" : "#0f172a");">All Notifications</a>
+            <a asp-action="Index" asp-route-unreadOnly="true" style="padding:6px 12px;border-radius:6px;text-decoration:none;font-size:13px;background:@(unreadOnly ? "#0f172a" : "#e2e8f0");color:@(unreadOnly ? "#ffffff" : "#0f172a");">Unread Only</a>
+        </div>
+    </div>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+            <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                <th style="padding:8px;">Category</th>
+                <th>Title</th>
+                <th>Message</th>
+                <th>Received (UTC)</th>
+                <th>Status</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var n in Model)
+            {
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:8px;"><span class="badge" style="background:#e2e8f0;color:#334155;">@n.Category</span></td>
+                    <td><strong>@n.Title</strong></td>
+                    <td>@n.Message</td>
+                    <td>@n.CreatedAtUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                    <td>
+                        <span class="badge @(n.IsRead ? "badge-ok" : "badge-risk")">@(n.IsRead ? "Read" : "Unread")</span>
+                    </td>
+                    <td>
+                        @if (!n.IsRead)
+                        {
+                            <form asp-action="MarkRead" method="post" style="display:inline;">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="notificationId" value="@n.Id" />
+                                <button type="submit" style="padding:4px 8px;background:#0f172a;color:#fff;border:none;border-radius:4px;cursor:pointer;">Mark Read</button>
+                            </form>
+                        }
+                        else
+                        {
+                            <span style="color:#64748b;">—</span>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>

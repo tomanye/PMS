@@ -1,0 +1,48 @@
+@{
+    ViewData["Title"] = "360-Degree Confidential Feedback";
+}
+<div class="card">
+    <h1 style="margin:0 0 8px;font-size:20px;">360-Degree Confidential Feedback</h1>
+    <p style="margin:0 0 12px;color:#64748b;font-size:13px;">Weighted multi-rater evaluation across Supervisor (30%), Subordinate (20%), Peer (20%), Internal Customer (15%), External Stakeholder (10%), and Self (5%).</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:12px;">
+        <span class="badge badge-ok">Supervisor 30%</span>
+        <span class="badge badge-ok">Subordinate 20%</span>
+        <span class="badge badge-ok">Peer 20%</span>
+        <span class="badge badge-risk">Internal Customer 15%</span>
+        <span class="badge badge-risk">External Stakeholder 10%</span>
+        <span class="badge" style="background:#e2e8f0;color:#334155;">Self 5%</span>
+    </div>
+</div>
+
+<div class="card">
+    <h2 style="margin:0 0 10px;font-size:16px;">Launch 360° Feedback Cycle</h2>
+    <form asp-action="LaunchCycle" method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;">
+        @Html.AntiForgeryToken()
+        <input type="text" name="name" placeholder="Cycle Name (e.g. FY26 Mid-Year 360)" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="subjectEmployeeId" placeholder="Subject Employee ID" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="fiscalYearLabel" value="FY 2025/26" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="datetime-local" name="opensAtUtc" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="datetime-local" name="closesAtUtc" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="email" name="supervisorEmail" placeholder="Supervisor Email" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="email" name="peerEmail" placeholder="Peer Email" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="email" name="subordinateEmail" placeholder="Subordinate Email" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="email" name="selfEmail" placeholder="Self Email" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <label style="display:flex;align-items:center;gap:6px;font-size:13px;padding:6px;">
+            <input type="checkbox" name="isAnonymous" value="true" checked />
+            <span>Confidential / Anonymous Raters</span>
+        </label>
+        <button type="submit" style="padding:8px 14px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;">Launch 360° Cycle</button>
+    </form>
+</div>
+
+<div class="card">
+    <h2 style="margin:0 0 10px;font-size:16px;">Submit Confidential Rater Response</h2>
+    <form asp-action="SubmitResponse" method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;">
+        @Html.AntiForgeryToken()
+        <input type="number" name="CycleId" placeholder="Cycle ID" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="InviteToken" placeholder="Invitation Token (GUID)" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="number" step="0.1" min="1" max="5" name="ScoreOutOf5" placeholder="Score (1.0 - 5.0)" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="Comments" placeholder="Confidential Feedback Notes" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <button type="submit" style="padding:8px 14px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Submit 360 Feedback</button>
+    </form>
+</div>

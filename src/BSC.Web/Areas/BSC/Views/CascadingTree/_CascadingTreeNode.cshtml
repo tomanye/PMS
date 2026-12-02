@@ -1,0 +1,41 @@
+@model BSC.Application.Cascading.CascadingTreeNodeDto
+
+<details open style="margin-left:18px;border-left:2px solid #cbd5e1;padding-left:14px;margin-bottom:10px;">
+    <summary style="cursor:pointer;list-style:none;padding:8px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+            <div>
+                <span style="font-size:11px;font-weight:700;color:#475569;">[@Model.HierarchyLevel] @Model.Code</span>
+                <strong style="margin-left:6px;">
+                    <a asp-controller="Objectives" asp-action="Detail" asp-route-id="@Model.ObjectiveId" style="color:#0f172a;text-decoration:none;">@Model.Title</a>
+                </strong>
+                <span style="font-size:12px;color:#64748b;margin-left:8px;">@Model.OrgUnitName • @Model.Perspective • Wt @Model.WeightPercent%</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+                <span style="font-size:12px;color:#475569;">KPIs: @Model.KpiCount</span>
+                <span class="badge @(Model.LinkApprovalStatus == BSC.Shared.CascadeApprovalStatus.Approved ? "badge-ok" : Model.LinkApprovalStatus == BSC.Shared.CascadeApprovalStatus.PendingApproval ? "badge-risk" : "badge-off")">
+                    @Model.LinkApprovalStatus
+                </span>
+                <span class="badge @(Model.AchievementPercent >= 80 ? "badge-ok" : Model.AchievementPercent >= 60 ? "badge-risk" : "badge-off")">
+                    @Model.AchievementPercent.ToString("F1")% (@Model.Status)
+                </span>
+                @if (Model.IsOrphaned)
+                {
+                    <span class="badge badge-off">Unaligned</span>
+                }
+                @if (Model.HasMissingTargets)
+                {
+                    <span class="badge badge-risk">Missing Target</span>
+                }
+            </div>
+        </div>
+    </summary>
+    @if (Model.Children.Count > 0)
+    {
+        <div style="margin-top:8px;">
+            @foreach (var child in Model.Children)
+            {
+                <partial name="_CascadingTreeNode" model="child" />
+            }
+        </div>
+    }
+</details>

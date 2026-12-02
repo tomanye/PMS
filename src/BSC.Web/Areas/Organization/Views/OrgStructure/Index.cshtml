@@ -1,0 +1,369 @@
+@using System.Text.Json
+@using BSC.Domain.Organization
+@using BSC.Shared
+@model BSC.Web.Areas.Organization.Controllers.OrgStructureIndexVm
+@{
+    ViewData["Title"] = "8-Tier Organizational Structure";
+    var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    var levelsJson = JsonSerializer.Serialize(Enum.GetValues<OrgHierarchyLevel>().Select(v => new { id = (int)v, name = v.ToString() }), jsonOpts);
+    var lifecycleJson = JsonSerializer.Serialize(Enum.GetValues<EmployeeLifecycleStatus>().Select(v => new { id = (int)v, name = v.ToString() }), jsonOpts);
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">8-Tier Configurable Organizational Structure &amp; Staff</h1>
+        <p class="bsc-page-subtitle">Manage Corporate, Directorate, Department, Branch, Team, and Individual reporting hierarchies and employee directory.</p>
+    </div>
+    <div class="bsc-toolbar-actions">
+        <permission-guard require-permission="@BscPermissions.OrganizationCreate">
+            <button type="button" id="btnAddOrgUnit" class="bsc-btn bsc-btn-primary">+ New Org Unit</button>
+            <button type="button" id="btnAddEmployee" class="bsc-btn bsc-btn-dark">+ New Employee</button>
+        </permission-guard>
+    </div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <div>
+            <h2 style="margin:0;font-size:16px;">Organizational Units</h2>
+            <div style="font-size:12px;color:#64748b;">Hierarchy tiers, parent units, cost centers, branch flags, and unit heads.</div>
+        </div>
+        <button type="button" id="btnRefreshUnits" class="bsc-btn bsc-btn-secondary">Refresh Units</button>
+    </div>
+    <div id="orgUnitsGrid"></div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <div>
+            <h2 style="margin:0;font-size:16px;">Employee Directory</h2>
+            <div style="font-size:12px;color:#64748b;">Manage employee profiles, organizational unit assignments, supervisors, and lifecycle dates.</div>
+        </div>
+        <button type="button" id="btnRefreshEmployees" class="bsc-btn bsc-btn-secondary">Refresh Directory</button>
+    </div>
+    <div id="employeesGrid"></div>
+</div>
+
+<permission-guard require-permission="@BscPermissions.OrganizationCreate">
+    <div class="bsc-grid-card">
+        <h2 style="margin:0 0 8px;font-size:16px;">Bulk Employee CSV Import</h2>
+        <p style="margin:0 0 10px;color:#64748b;font-size:12px;">Format: <code>EmployeeId,FullName,Email,JobTitle,OrgUnitId,CostCenter,SupervisorId,Level</code></p>
+        <form asp-action="ImportEmployeesCsvText" method="post" style="display:flex;flex-direction:column;gap:10px;">
+            @Html.AntiForgeryToken()
+            <textarea name="csvLines" rows="3" placeholder="00001099,Jordan Vance,jordan@bsc.local,KPI Analyst,1,CORP01,00001001,Individual" style="padding:8px;border:1px solid #cbd5e1;border-radius:8px;font-family:monospace;font-size:12px;"></textarea>
+            <div>
+                <button type="submit" class="bsc-btn bsc-btn-dark">Import Employees CSV</button>
+            </div>
+        </form>
+    </div>
+</permission-guard>
+
+@section Scripts {
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script src="~/js/bsc-crud.js"></script>
+    <script src="~/js/bsc-strategy-popup.js"></script>
+    <script>
+        (function () {
+            const levels = @Html.Raw(levelsJson);
+            const lifecycleStatuses = @Html.Raw(lifecycleJson);
+            let cachedEmployees = [];
+
+            const urls = {
+                orgUnitsList: "@Url.Action("OrgUnitsJson", "OrgStructure", new { area = "Organization" })",
+                getOrgUnit: "@Url.Action("GetOrgUnitJson", "OrgStructure", new { area = "Organization" })",
+                createOrgUnit: "@Url.Action("CreateOrgUnitJson", "OrgStructure", new { area = "Organization" })",
+                updateOrgUnit: "@Url.Action("UpdateOrgUnitJson", "OrgStructure", new { area = "Organization" })",
+                deleteOrgUnit: "@Url.Action("DeleteOrgUnitJson", "OrgStructure", new { area = "Organization" })",
+                employeesList: "@Url.Action("EmployeesJson", "OrgStructure", new { area = "Organization" })",
+                createEmployee: "@Url.Action("CreateEmployeeJson", "OrgStructure", new { area = "Organization" })",
+                updateEmployee: "@Url.Action("UpdateEmployeeJson", "OrgStructure", new { area = "Organization" })",
+                deleteEmployee: "@Url.Action("DeleteEmployeeJson", "OrgStructure", new { area = "Organization" })"
+            };
+
+            const lookupName = (arr, id) => (arr.find(x => x.id === id) || {}).name || id;
+            let cachedUnits = [];
+
+            const unitStore = new DevExpress.data.CustomStore({
+                key: "id",
+                load: async function () {
+                    const res = await window.bscCrud.request(urls.orgUnitsList, { method: "GET", showLoading: false });
+                    if (!res.ok) throw new Error(res.error || "Failed to load org units.");
+                    cachedUnits = Array.isArray(res.data) ? res.data : [];
+                    return cachedUnits;
+                }
+            });
+
+            const empStore = new DevExpress.data.CustomStore({
+                key: "employeeId",
+                load: async function () {
+                    const res = await window.bscCrud.request(urls.employeesList, { method: "GET", showLoading: false });
+                    if (!res.ok) throw new Error(res.error || "Failed to load employees.");
+                    cachedEmployees = Array.isArray(res.data) ? res.data : [];
+                    return cachedEmployees;
+                }
+            });
+
+            const unitsGrid = $("#orgUnitsGrid").dxDataGrid({
+                dataSource: unitStore,
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                searchPanel: { visible: true, width: 250, placeholder: "Search org unit..." },
+                filterRow: { visible: true },
+                paging: { pageSize: 10 },
+                pager: { showPageSizeSelector: true, allowedPageSizes: [10, 20, 40], showInfo: true },
+                columns: [
+                    { dataField: "code", caption: "Code", width: 115, sortOrder: "asc" },
+                    { dataField: "name", caption: "Unit Name" },
+                    {
+                        dataField: "hierarchyLevel",
+                        caption: "Hierarchy Tier",
+                        width: 130,
+                        lookup: { dataSource: levels, valueExpr: "id", displayExpr: "name" }
+                    },
+                    { dataField: "costCenter", caption: "Cost Center", width: 115 },
+                    {
+                        caption: "Location / Branch",
+                        width: 155,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            $("<span>").text(d.isBranch ? `Branch (${d.location})` : d.location).appendTo(el);
+                        }
+                    },
+                    { dataField: "headEmployeeId", caption: "Unit Head ID", width: 120 },
+                    {
+                        caption: "Actions",
+                        width: 205,
+                        allowFiltering: false,
+                        allowSorting: false,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "View", variant: "view", permission: "@BscPermissions.OrganizationRead", onClick: () => openViewUnitModal(d) },
+                                { text: "Edit", variant: "edit", permission: "@BscPermissions.OrganizationUpdate", onClick: () => openEditUnitModal(d) },
+                                { text: "Delete", variant: "danger", permission: "@BscPermissions.OrganizationDelete", onClick: () => deleteUnit(d) }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            const employeesGrid = $("#employeesGrid").dxDataGrid({
+                dataSource: empStore,
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                searchPanel: { visible: true, width: 250, placeholder: "Search employee ID, name..." },
+                filterRow: { visible: true },
+                paging: { pageSize: 12 },
+                pager: { showPageSizeSelector: true, allowedPageSizes: [10, 12, 25, 50], showInfo: true },
+                columns: [
+                    { dataField: "employeeId", caption: "Employee ID", width: 115, sortOrder: "asc" },
+                    { dataField: "fullName", caption: "Full Name" },
+                    { dataField: "email", caption: "Email" },
+                    { dataField: "jobTitle", caption: "Job Title" },
+                    { dataField: "orgUnitName", caption: "Org Unit" },
+                    { dataField: "costCenter", caption: "Cost Center", width: 110 },
+                    { dataField: "supervisorId", caption: "Supervisor ID", width: 115 },
+                    {
+                        dataField: "lifecycleStatus",
+                        caption: "Lifecycle",
+                        width: 130,
+                        lookup: { dataSource: lifecycleStatuses, valueExpr: "id", displayExpr: "name" }
+                    },
+                    {
+                        caption: "Actions",
+                        width: 205,
+                        allowFiltering: false,
+                        allowSorting: false,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "View", variant: "view", permission: "@BscPermissions.OrganizationRead", onClick: () => openViewEmployeeModal(d) },
+                                { text: "Edit", variant: "edit", permission: "@BscPermissions.OrganizationUpdate", onClick: () => openEditEmployeeModal(d) },
+                                { text: "Delete", variant: "danger", permission: "@BscPermissions.OrganizationDelete", onClick: () => deleteEmployee(d) }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            function unitSelectItems(excludeId) {
+                return [{ id: null, label: "(Root / No Parent)" }].concat(
+                    cachedUnits.filter(u => u.id !== excludeId).map(u => ({ id: u.id, label: `${u.code} — ${u.name}` }))
+                );
+            }
+
+            function openOrgUnitPopup(mode, d) {
+                window.bscStrategyPopup.open({
+                    entityType: "orgUnit",
+                    mode: mode,
+                    recordId: d ? d.id : null,
+                    initialData: d || null,
+                    getUrl: d ? `${urls.getOrgUnit}?id=${d.id}` : null,
+                    saveUrl: mode === "create" ? urls.createOrgUnit : urls.updateOrgUnit,
+                    editPermission: "@BscPermissions.OrganizationUpdate",
+                    lookups: {
+                        orgUnits: cachedUnits,
+                        levels: levels,
+                        employees: cachedEmployees
+                    },
+                    onSaved: () => { unitsGrid.refresh(); employeesGrid.refresh(); }
+                });
+            }
+
+            function openCreateUnitModal() { openOrgUnitPopup("create", null); }
+            function openViewUnitModal(d) { openOrgUnitPopup("view", d); }
+            function openEditUnitModal(d) { openOrgUnitPopup("edit", d); }
+
+            async function deleteUnit(d) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Delete Organizational Unit",
+                    messageText: `Permanently delete organizational unit "${d.code} — ${d.name}"?`,
+                    subText: "Deletion is blocked if child units, employees, objectives, or KPIs depend on this unit."
+                });
+                if (!confirmed) return;
+
+                const res = await window.bscCrud.request(`${urls.deleteOrgUnit}?id=${d.id}`, { method: "POST", loadingMessage: "Deleting Org Unit..." });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    unitsGrid.refresh();
+                }
+            }
+
+            function openCreateEmployeeModal() {
+                const unitItems = cachedUnits.map(u => ({ id: u.id, label: `${u.code} — ${u.name}`, costCenter: u.costCenter, level: u.hierarchyLevel }));
+                const defUnit = unitItems[0] || { id: 1, costCenter: "CORP01", level: 7 };
+                window.bscCrud.openFormModal({
+                    title: "Add Employee",
+                    subtitle: "Register staff member with 8-digit Employee ID, unit, supervisor, and lifecycle status.",
+                    saveUrl: urls.createEmployee,
+                    submitText: "Add Employee",
+                    formData: {
+                        employeeId: "",
+                        fullName: "",
+                        email: "",
+                        jobTitle: "",
+                        orgUnitId: defUnit.id,
+                        costCenter: defUnit.costCenter || "CORP01",
+                        supervisorId: "",
+                        hierarchyLevel: 7,
+                        lifecycleStatus: 1,
+                        hireDate: null
+                    },
+                    onFieldDataChanged: function (e) {
+                        if (e.dataField === "orgUnitId") {
+                            const u = unitItems.find(x => x.id === e.value);
+                            if (u) e.component.updateData("costCenter", u.costCenter);
+                        }
+                    },
+                    items: [
+                        { dataField: "employeeId", label: { text: "Employee ID (8 digits)" }, isRequired: true, editorOptions: { placeholder: "e.g. 00001055" }, validationRules: [{ type: "required" }, { type: "stringLength", max: 8 }] },
+                        { dataField: "fullName", label: { text: "Full Name" }, isRequired: true, validationRules: [{ type: "required" }, { type: "stringLength", max: 150 }] },
+                        { dataField: "email", label: { text: "Email" }, isRequired: true, validationRules: [{ type: "required" }, { type: "email" }] },
+                        { dataField: "jobTitle", label: { text: "Job Title" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "orgUnitId", label: { text: "Organizational Unit" }, isRequired: true, editorType: "dxSelectBox", editorOptions: { dataSource: unitItems, valueExpr: "id", displayExpr: "label", searchEnabled: true } },
+                        { dataField: "costCenter", label: { text: "Cost Center" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "supervisorId", label: { text: "Supervisor Employee ID" } },
+                        { dataField: "hierarchyLevel", label: { text: "Hierarchy Tier" }, editorType: "dxSelectBox", editorOptions: { dataSource: levels, valueExpr: "id", displayExpr: "name" } },
+                        { dataField: "lifecycleStatus", label: { text: "Lifecycle Status" }, editorType: "dxSelectBox", editorOptions: { dataSource: lifecycleStatuses, valueExpr: "id", displayExpr: "name" } },
+                        { dataField: "hireDate", label: { text: "Hire Date" }, editorType: "dxDateBox", editorOptions: { dateSerializationFormat: "yyyy-MM-dd", type: "date" } }
+                    ],
+                    onSaved: () => employeesGrid.refresh()
+                });
+            }
+
+            function openViewEmployeeModal(d) {
+                window.bscCrud.openDetailModal({
+                    title: `${d.employeeId} — ${d.fullName}`,
+                    subtitle: `${d.jobTitle} • ${d.orgUnitName}`,
+                    sections: [
+                        {
+                            title: "Employee Profile",
+                            fields: [
+                                { label: "Employee ID", value: d.employeeId },
+                                { label: "Full Name", value: d.fullName },
+                                { label: "Email", value: d.email },
+                                { label: "Job Title", value: d.jobTitle },
+                                { label: "Organizational Unit", value: d.orgUnitName },
+                                { label: "Cost Center", value: d.costCenter },
+                                { label: "Supervisor ID", value: d.supervisorId },
+                                { label: "Hierarchy Tier", value: lookupName(levels, d.hierarchyLevel) },
+                                { label: "Lifecycle Status", value: lookupName(lifecycleStatuses, d.lifecycleStatus), badgeClass: d.lifecycleStatus === 1 ? "badge-ok" : "badge-risk" },
+                                { label: "Hire / Separation Date", value: `${d.hireDate || "—"} / ${d.separationDate || "—"}` }
+                            ]
+                        }
+                    ],
+                    actions: (window.bscAuth && window.bscAuth.can("@BscPermissions.OrganizationUpdate"))
+                        ? [{ text: "Edit Employee", type: "default", stylingMode: "contained", onClick: () => openEditEmployeeModal(d) }]
+                        : []
+                });
+            }
+
+            function openEditEmployeeModal(d) {
+                const unitItems = cachedUnits.map(u => ({ id: u.id, label: `${u.code} — ${u.name}` }));
+                window.bscCrud.openFormModal({
+                    title: `Edit Employee — ${d.employeeId}`,
+                    subtitle: d.fullName,
+                    saveUrl: urls.updateEmployee,
+                    submitText: "Save Changes",
+                    width: "min(840px, 95vw)",
+                    formData: {
+                        employeeId: d.employeeId,
+                        fullName: d.fullName,
+                        email: d.email,
+                        jobTitle: d.jobTitle,
+                        orgUnitId: d.orgUnitId,
+                        costCenter: d.costCenter,
+                        supervisorId: d.supervisorId || "",
+                        hierarchyLevel: d.hierarchyLevel,
+                        lifecycleStatus: d.lifecycleStatus || 1,
+                        hireDate: d.hireDate || null,
+                        separationDate: d.separationDate || null,
+                        leaveStartDate: d.leaveStartDate || null,
+                        leaveEndDate: d.leaveEndDate || null
+                    },
+                    items: [
+                        { dataField: "fullName", label: { text: "Full Name" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "email", label: { text: "Email" }, isRequired: true, validationRules: [{ type: "required" }, { type: "email" }] },
+                        { dataField: "jobTitle", label: { text: "Job Title" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "orgUnitId", label: { text: "Organizational Unit" }, isRequired: true, editorType: "dxSelectBox", editorOptions: { dataSource: unitItems, valueExpr: "id", displayExpr: "label", searchEnabled: true } },
+                        { dataField: "costCenter", label: { text: "Cost Center" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        { dataField: "supervisorId", label: { text: "Supervisor Employee ID" } },
+                        { dataField: "hierarchyLevel", label: { text: "Hierarchy Tier" }, editorType: "dxSelectBox", editorOptions: { dataSource: levels, valueExpr: "id", displayExpr: "name" } },
+                        { dataField: "lifecycleStatus", label: { text: "Lifecycle Status" }, editorType: "dxSelectBox", editorOptions: { dataSource: lifecycleStatuses, valueExpr: "id", displayExpr: "name" } },
+                        { dataField: "hireDate", label: { text: "Hire Date" }, editorType: "dxDateBox", editorOptions: { dateSerializationFormat: "yyyy-MM-dd", type: "date" } },
+                        { dataField: "separationDate", label: { text: "Separation Date" }, editorType: "dxDateBox", editorOptions: { dateSerializationFormat: "yyyy-MM-dd", type: "date" } },
+                        { dataField: "leaveStartDate", label: { text: "Leave Start Date" }, editorType: "dxDateBox", editorOptions: { dateSerializationFormat: "yyyy-MM-dd", type: "date" } },
+                        { dataField: "leaveEndDate", label: { text: "Leave End Date" }, editorType: "dxDateBox", editorOptions: { dateSerializationFormat: "yyyy-MM-dd", type: "date" } }
+                    ],
+                    onSaved: () => employeesGrid.refresh()
+                });
+            }
+
+            async function deleteEmployee(d) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Remove Employee",
+                    messageText: `Remove employee "${d.employeeId} — ${d.fullName}" from the directory?`
+                });
+                if (!confirmed) return;
+
+                const res = await window.bscCrud.request(`${urls.deleteEmployee}?employeeId=${encodeURIComponent(d.employeeId)}`, { method: "POST", loadingMessage: "Removing Employee..." });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    employeesGrid.refresh();
+                }
+            }
+
+            $("#btnAddOrgUnit").on("click", openCreateUnitModal);
+            $("#btnAddEmployee").on("click", openCreateEmployeeModal);
+            $("#btnRefreshUnits").on("click", () => unitsGrid.refresh());
+            $("#btnRefreshEmployees").on("click", () => employeesGrid.refresh());
+        })();
+    </script>
+}

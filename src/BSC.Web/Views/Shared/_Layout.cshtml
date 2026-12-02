@@ -1,0 +1,354 @@
+@using System.Text.Json
+@using BSC.Shared
+@inject BSC.Application.Abstractions.ICurrentUserContext CurrentUser
+@{
+    var authPayload = new
+    {
+        isAuthenticated = CurrentUser.IsAuthenticated,
+        employeeId = CurrentUser.EmployeeId.Value,
+        fullName = CurrentUser.FullName,
+        email = CurrentUser.Email,
+        orgUnitId = CurrentUser.OrgUnitId,
+        persona = CurrentUser.DashboardPersona,
+        roles = CurrentUser.Roles,
+        permissions = CurrentUser.Permissions
+    };
+    var authJson = JsonSerializer.Serialize(authPayload);
+}
+<!doctype html>
+<html lang="@(L.CurrentLanguage == BscLanguage.Amharic ? "am" : "en")">
+<head>
+    <link rel="manifest" href="~/manifest.webmanifest" />
+    <meta name="theme-color" content="#1d4ed8" />
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@(ViewData["Title"] ?? L.T("AppTitle"))</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+Ethiopic:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
+    <link rel="stylesheet" href="~/css/bsc-charts.css" />
+    <link rel="stylesheet" href="~/css/bsc-crud.css" />
+    @await RenderSectionAsync("Styles", required: false)
+    <style>
+        body { margin: 0; font-family: 'Plus Jakarta Sans', 'Noto Sans Ethiopic', system-ui, sans-serif; background: #f8fafc; color: #0f172a; }
+        .tabular { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+        .app-shell { display: flex; min-height: 100vh; }
+        .sidebar { width: 274px; background: #0f172a; color: #e2e8f0; padding: 18px 14px; display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; }
+        .brand { font-size: 15px; font-weight: 700; color: #ffffff; margin-bottom: 8px; line-height: 1.35; }
+        .user-card { background: #1e293b; border: 1px solid #334155; border-radius: 9px; padding: 10px 12px; margin-bottom: 8px; }
+        .user-name { font-size: 13px; font-weight: 700; color: #ffffff; line-height: 1.3; }
+        .user-meta { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+        .user-roles { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+        .user-role-tag { background: #2563eb; color: #ffffff; font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 5px; }
+        .lang-switch { display: flex; gap: 6px; margin-bottom: 8px; }
+        .lang-btn { flex: 1; padding: 6px 8px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #cbd5e1; font-size: 12px; cursor: pointer; }
+        .lang-btn.active { background: #2563eb; border-color: #2563eb; color: #ffffff; font-weight: 600; }
+        .logout-btn { width: 100%; margin-top: 8px; padding: 7px 10px; border-radius: 7px; border: 1px solid #475569; background: #0f172a; color: #e2e8f0; font-size: 12px; font-weight: 600; cursor: pointer; }
+        .logout-btn:hover { background: #334155; color: #ffffff; }
+        .nav-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; margin: 12px 8px 4px; }
+        .nav-link { color: #cbd5e1; text-decoration: none; padding: 8px 12px; border-radius: 8px; font-size: 13px; display: block; }
+        .nav-link:hover, .nav-link.active { background: #1e293b; color: #ffffff; }
+        .main-content { flex: 1; padding: 24px 32px; overflow-y: auto; min-width: 0; }
+        .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px; margin-bottom: 18px; }
+        .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px; }
+        .badge { padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; display: inline-block; }
+        .badge-ok { background: #dcfce7; color: #166534; }
+        .badge-good { background: #dbeafe; color: #1e40af; }
+        .badge-risk { background: #fef3c7; color: #92400e; }
+        .badge-off { background: #fee2e2; color: #991b1b; }
+    </style>
+</head>
+<body>
+    <div class="app-shell">
+        <aside class="sidebar">
+            <div class="brand">@L.T("AppTitle")</div>
+
+            @if (CurrentUser.IsAuthenticated)
+            {
+                <div class="user-card">
+                    <div class="user-name">@CurrentUser.FullName</div>
+                    <div class="user-meta">ID: @CurrentUser.EmployeeId.Value · @CurrentUser.DashboardPersona View</div>
+                    <div class="user-roles">
+                        @foreach (var r in CurrentUser.Roles)
+                        {
+                            <span class="user-role-tag">@r</span>
+                        }
+                    </div>
+                    <form asp-area="Account" asp-controller="Account" asp-action="Logout" method="post">
+                        @Html.AntiForgeryToken()
+                        <button type="submit" class="logout-btn">Sign Out</button>
+                    </form>
+                </div>
+            }
+            else
+            {
+                <div class="user-card">
+                    <div class="user-name">Not Signed In</div>
+                    <a class="nav-link" style="padding:6px 0;color:#93c5fd;" asp-area="Account" asp-controller="Account" asp-action="Login">Sign In →</a>
+                </div>
+            }
+
+            <div style="background:#1e293b;border:1px solid #334155;border-radius:8px;padding:8px 10px;margin-bottom:8px;">
+                <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#94a3b8;">@L.T("EthiopianDate") · 2019 Plan</div>
+                <div style="font-size:12px;font-weight:600;color:#f8fafc;margin-top:2px;">@L.CurrentEthiopianDateLabel</div>
+            </div>
+            <form asp-area="Account" asp-controller="Account" asp-action="SetLanguage" method="post" class="lang-switch">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="returnUrl" value="@(Context.Request.Path + Context.Request.QueryString)" />
+                <button type="submit" name="lang" value="am" class="lang-btn @(L.CurrentLanguage == BscLanguage.Amharic ? "active" : "")">አማርኛ</button>
+                <button type="submit" name="lang" value="en" class="lang-btn @(L.CurrentLanguage == BscLanguage.English ? "active" : "")">English</button>
+            </form>
+            <form asp-area="Account" asp-controller="Account" asp-action="SetCalendarMode" method="post" class="lang-switch">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="returnUrl" value="@(Context.Request.Path + Context.Request.QueryString)" />
+                <button type="submit" name="mode" value="ec" class="lang-btn @(L.CurrentCalendarMode == CalendarDisplayMode.EthiopianPrimary ? "active" : "")" title="Ethiopian Primary">EC</button>
+                <button type="submit" name="mode" value="dual" class="lang-btn @(L.CurrentCalendarMode == CalendarDisplayMode.DualEthiopianGregorian ? "active" : "")" title="Dual EC + Gregorian">EC+GC</button>
+                <button type="submit" name="mode" value="gc" class="lang-btn @(L.CurrentCalendarMode == CalendarDisplayMode.GregorianPrimary ? "active" : "")" title="Gregorian Primary">GC</button>
+            </form>
+
+            @if (CurrentUser.HasAnyPermission(
+                BscPermissions.DashboardView, BscPermissions.StrategyMapsRead, BscPermissions.ObjectivesRead,
+                BscPermissions.CascadingRead, BscPermissions.PlanImportRead, BscPermissions.KpisRead,
+                BscPermissions.KpiTrackingRead, BscPermissions.InitiativesRead, BscPermissions.RisksRead))
+            {
+                <div class="nav-label">Scorecard &amp; Strategy</div>
+                @if (CurrentUser.HasPermission(BscPermissions.DashboardView))
+                {
+                    <a class="nav-link" asp-area="BSC" asp-controller="Dashboard" asp-action="Index">Executive &amp; Recharts</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.StrategyMapsRead))
+                {
+                    <a class="nav-link" asp-area="BSC" asp-controller="StrategyMaps" asp-action="Designer">@L.T("NavStrategyDesigner")</a>
+                    <a class="nav-link" asp-area="BSC" asp-controller="StrategyMaps" asp-action="Index">Strategy Maps Catalog</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.ObjectivesRead))
+                {
+                    <a class="nav-link" asp-area="BSC" asp-controller="Objectives" asp-action="Index">Strategic Objectives</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.CascadingRead))
+                {
+                    <a class="nav-link" asp-area="BSC" asp-controller="CascadingTree" asp-action="Index">@L.T("NavCascading")</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.PlanImportRead))
+                {
+                    <a class="nav-link" asp-area="BSC" asp-controller="PlanImport" asp-action="Index">@L.T("NavPlanImport")</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.KpisRead))
+                {
+                    <a class="nav-link" asp-area="BSC" asp-controller="Kpis" asp-action="Index">@L.T("NavKpis")</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.KpiTrackingRead))
+                {
+                    <a class="nav-link" asp-area="BSC" asp-controller="KpiTracking" asp-action="Index">@L.T("NavKpiTracking")</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.InitiativesRead))
+                {
+                    <a class="nav-link" asp-area="BSC" asp-controller="Initiatives" asp-action="Index">Initiatives &amp; Actions</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.RisksRead))
+                {
+                    <a class="nav-link" asp-area="BSC" asp-controller="Risks" asp-action="Index">Strategic Risks</a>
+                }
+            }
+
+            @if (CurrentUser.HasPermission(BscPermissions.AnalyticsRead))
+            {
+                <div class="nav-label">Reporting &amp; AI Analytics</div>
+                <a class="nav-link" asp-area="Analytics" asp-controller="Analytics" asp-action="Reports">@L.T("NavReports")</a>
+                <a class="nav-link" asp-area="Analytics" asp-controller="Analytics" asp-action="AiInsights">AI Performance Insights</a>
+                <a class="nav-link" asp-area="Analytics" asp-controller="Analytics" asp-action="Index">20-70-10 Calibration</a>
+            }
+
+            @if (CurrentUser.HasAnyPermission(
+                BscPermissions.EpdmsRead, BscPermissions.AppraisalsRead, BscPermissions.EligibilityRead,
+                BscPermissions.PipRead, BscPermissions.Feedback360Read))
+            {
+                <div class="nav-label">Performance &amp; Reviews</div>
+                @if (CurrentUser.HasPermission(BscPermissions.EpdmsRead))
+                {
+                    <a class="nav-link" asp-area="ContinuousReview" asp-controller="Epdms" asp-action="Index">EPDMS Check-Ins</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.AppraisalsRead))
+                {
+                    <a class="nav-link" asp-area="Evaluation" asp-controller="Appraisal" asp-action="Index">Appraisals</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.EligibilityRead))
+                {
+                    <a class="nav-link" asp-area="Evaluation" asp-controller="BscEligibility" asp-action="Index">BSC Eligibility &amp; Exclusions</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.PipRead))
+                {
+                    <a class="nav-link" asp-area="Pip" asp-controller="Pip" asp-action="Index">PIP (4-Day SLA)</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.Feedback360Read))
+                {
+                    <a class="nav-link" asp-area="Feedback360" asp-controller="Feedback360" asp-action="Index">360° Feedback</a>
+                }
+            }
+
+            @if (CurrentUser.HasAnyPermission(
+                BscPermissions.OrganizationRead, BscPermissions.DelegationRead, BscPermissions.SettingsRead,
+                BscPermissions.GovernanceRead, BscPermissions.RbacRead, BscPermissions.NotificationsRead,
+                BscPermissions.BranchesRead, BscPermissions.ApprovalsRead, BscPermissions.EvidenceRead,
+                BscPermissions.CheckInsRead, BscPermissions.IdpRead, BscPermissions.CompetenciesRead,
+                BscPermissions.PlatformFlagsManage, BscPermissions.AnalyticsRiskView,
+                BscPermissions.DashboardAdmin))
+            {
+                <div class="nav-label">Organization &amp; Governance</div>
+                @if (CurrentUser.HasPermission(BscPermissions.OrganizationRead))
+                {
+                    <a class="nav-link" asp-area="Organization" asp-controller="OrgStructure" asp-action="Index">Org Structure</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.BranchesRead))
+                {
+                    <a class="nav-link" asp-area="Organization" asp-controller="Branch" asp-action="Index">Branches &amp; League Tables</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.ApprovalsRead))
+                {
+                    <a class="nav-link" asp-area="Configuration" asp-controller="Approval" asp-action="Index">Approval Workflow</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.EvidenceRead))
+                {
+                    <a class="nav-link" asp-area="Configuration" asp-controller="DocumentControl" asp-action="Index">Evidence &amp; Document Control</a>
+                }
+                @if (CurrentUser.HasAnyPermission(BscPermissions.CheckInsRead, BscPermissions.IdpRead, BscPermissions.CompetenciesRead, BscPermissions.CalibrationRead))
+                {
+                    <a class="nav-link" asp-area="ContinuousReview" asp-controller="Experience" asp-action="Index">Check-ins, IDPs &amp; Calibration</a>
+                }
+                @if (CurrentUser.HasAnyPermission(BscPermissions.NotificationPrefsRead, BscPermissions.DiscussionsRead, BscPermissions.NotificationTemplatesManage))
+                {
+                    <a class="nav-link" asp-area="Communications" asp-controller="Engagement" asp-action="Index">Engagement &amp; Discussions</a>
+                }
+                @if (CurrentUser.HasAnyPermission(BscPermissions.PlatformFlagsManage, BscPermissions.PlatformHrisSync, BscPermissions.PlatformOutboxView))
+                {
+                    <a class="nav-link" asp-area="Configuration" asp-controller="Platform" asp-action="Index">Platform Operations</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.PlatformTenantsManage))
+                {
+                    <a class="nav-link" asp-area="Configuration" asp-controller="TenantAdmin" asp-action="Tenants">Tenant Administration</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.DelegationRead))
+                {
+                    <a class="nav-link" asp-area="Delegation" asp-controller="Delegation" asp-action="Index">Acting Delegations</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.RbacRead))
+                {
+                    <a class="nav-link" asp-area="Configuration" asp-controller="Rbac" asp-action="Index">Roles &amp; Permissions</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.SettingsRead))
+                {
+                    <a class="nav-link" asp-area="Configuration" asp-controller="Settings" asp-action="Index">@L.T("NavSettings")</a>
+                }
+                <permission-guard require-any="@BscPermissions.SettingsRead,@BscPermissions.RbacRead">
+                    <a class="nav-link" asp-area="Configuration" asp-controller="Audit" asp-action="Index">Compliance Audit Log</a>
+                </permission-guard>
+                @if (CurrentUser.HasPermission(BscPermissions.GovernanceRead))
+                {
+                    <a class="nav-link" asp-area="Configuration" asp-controller="Governance" asp-action="Index">Periods &amp; Catalogs</a>
+                }
+                @if (CurrentUser.HasPermission(BscPermissions.NotificationsRead))
+                {
+                    <a class="nav-link" asp-area="Communications" asp-controller="Notifications" asp-action="Index">Notifications</a>
+                }
+                <permission-guard require-any="@BscPermissions.DashboardAdmin,@BscPermissions.SettingsManageSettings">
+                    <a class="nav-link" href="/swagger" target="_blank">OpenAPI / Swagger</a>
+                    <a class="nav-link" href="/hangfire" target="_blank">Hangfire Jobs</a>
+                </permission-guard>
+            }
+        </aside>
+        <main class="main-content">
+            @if (CurrentUser.IsAuthenticated)
+            {
+                <div id="bscGlobalAntiForgery" style="display:none;">@Html.AntiForgeryToken()</div>
+            }
+            @if (TempData["Success"] is string ok)
+            {
+                <div class="card" style="border-color:#86efac;background:#f0fdf4;color:#166534;">@ok</div>
+            }
+            @if (TempData["Error"] is string err)
+            {
+                <div class="card" style="border-color:#fca5a5;background:#fef2f2;color:#991b1b;">@err</div>
+            }
+            @RenderBody()
+        </main>
+    </div>
+    <script>
+        (function () {
+            var rawAuth = @Html.Raw(authJson);
+            var permSet = {};
+            var roleSet = {};
+            function rebuildSets(authObj) {
+                permSet = {};
+                roleSet = {};
+                if (authObj && Array.isArray(authObj.permissions)) {
+                    authObj.permissions.forEach(function (p) {
+                        if (p) permSet[String(p).toLowerCase()] = true;
+                    });
+                }
+                if (authObj && Array.isArray(authObj.roles)) {
+                    authObj.roles.forEach(function (r) {
+                        if (r) roleSet[String(r).toLowerCase()] = true;
+                    });
+                }
+            }
+            rebuildSets(rawAuth);
+
+            var redirectingToLogin = false;
+            function redirectToLogin(expired) {
+                if (redirectingToLogin) return;
+                redirectingToLogin = true;
+                var returnUrl = encodeURIComponent(window.location.pathname + window.location.search);
+                window.location.href = "/Account/Account/Login?returnUrl=" + returnUrl + (expired ? "&expired=1" : "");
+            }
+
+            window.bscAuth = Object.assign({}, rawAuth, {
+                hasRole: function (role) {
+                    return !!role && !!roleSet[String(role).toLowerCase()];
+                },
+                can: function (permission) {
+                    if (!rawAuth || !rawAuth.isAuthenticated) return false;
+                    if (roleSet["superadmin"]) return true;
+                    if (!permission) return true;
+                    return !!permSet[String(permission).toLowerCase()];
+                },
+                canAny: function () {
+                    var list = Array.isArray(arguments[0]) ? arguments[0] : Array.prototype.slice.call(arguments);
+                    if (!list || list.length === 0) return !!(rawAuth && rawAuth.isAuthenticated);
+                    for (var i = 0; i < list.length; i++) {
+                        if (window.bscAuth.can(list[i])) return true;
+                    }
+                    return false;
+                },
+                redirectToLogin: redirectToLogin,
+                refreshPermissions: async function () {
+                    if (!rawAuth || !rawAuth.isAuthenticated) return null;
+                    try {
+                        var resp = await fetch("/Account/Account/PermissionsJson", {
+                            method: "GET",
+                            headers: { "X-Requested-With": "XMLHttpRequest" },
+                            credentials: "same-origin"
+                        });
+                        if (resp.status === 401 || (resp.redirected && resp.url.indexOf("/Account/Account/Login") !== -1)) {
+                            redirectToLogin(true);
+                            return null;
+                        }
+                        if (!resp.ok) return null;
+                        var fresh = await resp.json();
+                        rawAuth = fresh;
+                        rebuildSets(fresh);
+                        Object.assign(window.bscAuth, fresh);
+                        document.dispatchEvent(new CustomEvent("bsc:permissions-updated", { detail: fresh }));
+                        return fresh;
+                    } catch (_) {
+                        return null;
+                    }
+                }
+            });
+        })();
+    </script>
+    <script src="~/js/permission-guard.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js"></script>
+    <script type="module" src="~/js/bsc-charts.bundle.js"></script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

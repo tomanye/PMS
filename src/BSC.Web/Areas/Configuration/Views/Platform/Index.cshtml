@@ -1,0 +1,217 @@
+@using BSC.Shared
+@using BSC.Domain.Governance
+@model (IReadOnlyList<BSC.Domain.Governance.FeatureFlag> Flags, IReadOnlyList<BSC.Domain.Governance.SystemApiClient> ApiClients, IReadOnlyList<BSC.Domain.Governance.IntegrationOutboxMessage> PendingOutbox)
+@inject BSC.Web.Localization.IBscUiLocalizer L
+@{
+    ViewData["Title"] = "Platform Operations";
+    var jsonOpts = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">Platform Operations</h1>
+        <p class="bsc-page-subtitle">Feature flags with controlled rollout, system-to-system API clients, HRIS master-data synchronization, and the transactional integration-event outbox.</p>
+    </div>
+</div>
+
+<permission-guard require-permission="@BscPermissions.PlatformFlagsManage">
+    <div class="bsc-grid-card">
+        <div class="bsc-filter-bar">
+            <h2 style="margin:0;font-size:16px;">Feature Flags (@Model.Flags.Count)</h2>
+            <button type="button" id="btnAddFlag" class="bsc-btn bsc-btn-primary">+ New Flag</button>
+        </div>
+        <div id="flagsGrid"></div>
+    </div>
+</permission-guard>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;" class="pf-two-col">
+    <permission-guard require-permission="@BscPermissions.PlatformApiClientsManage">
+        <div class="bsc-grid-card">
+            <div class="bsc-filter-bar">
+                <h2 style="margin:0;font-size:16px;">API Clients (@Model.ApiClients.Count)</h2>
+                <button type="button" id="btnIssueClient" class="bsc-btn bsc-btn-dark">+ Issue Client</button>
+            </div>
+            <div id="clientsGrid"></div>
+        </div>
+    </permission-guard>
+
+    <permission-guard require-permission="@BscPermissions.PlatformHrisSync">
+        <div class="bsc-grid-card">
+            <h2 style="margin:0 0 8px;font-size:16px;">HRIS Synchronization</h2>
+            <p style="margin:0 0 10px;color:#64748b;font-size:12px;">Step 1 — POST employee snapshots from the HRIS (JSON below). Step 2 — apply them to the employee master. Unapplied snapshots are retried idempotently by employee id.</p>
+            <textarea id="hrisPayload" rows="6" style="width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;font-family:monospace;font-size:12px;" placeholder='{"sourceSystem":"HRIS","records":[{"externalEmployeeId":"00009901","fullName":"Abebe Kebede","email":"abebe@bsc.local","jobTitle":"Branch Manager","positionCode":"BM1","grade":"G7","orgUnitCode":"ADD-01","managerExternalId":"00001001","costCenter":"ADD01","employmentType":"Permanent"}]}'></textarea>
+            <div style="display:flex;gap:8px;margin-top:10px;">
+                <button type="button" id="btnHrisIngest" class="bsc-btn bsc-btn-dark">Ingest Snapshots</button>
+                <button type="button" id="btnHrisApply" class="bsc-btn bsc-btn-primary">Apply to Employee Master</button>
+            </div>
+            <div id="hrisResult" style="margin-top:10px;font-size:12px;"></div>
+        </div>
+    </permission-guard>
+</div>
+
+<permission-guard require-permission="@BscPermissions.PlatformOutboxView">
+    <div class="bsc-grid-card">
+        <div class="bsc-filter-bar">
+            <div>
+                <h2 style="margin:0;font-size:16px;">Integration Event Outbox (@Model.PendingOutbox.Count pending)</h2>
+                <div style="font-size:12px;color:#64748b;">Durable record of every domain event; the sweeper retries failed dispatches with exponential backoff (recurring job id <code>outbox-sweeper</code>).</div>
+            </div>
+            <button type="button" id="btnRunSweep" class="bsc-btn bsc-btn-secondary">Run Sweep Now</button>
+        </div>
+        <div id="outboxGrid"></div>
+    </div>
+</permission-guard>
+
+<div id="platformPopup"></div>
+
+<style> .pf-two-col { grid-template-columns: 1fr 1fr; } @@media (max-width: 900px) { .pf-two-col { grid-template-columns: 1fr; } } </style>
+
+@section Scripts {
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script>
+        (function () {
+            const urls = {
+                flags: '@Url.Action("FlagsJson", "Platform", new { area = "Configuration" })',
+                saveFlag: '@Url.Action("SaveFlagJson", "Platform", new { area = "Configuration" })',
+                issueClient: '@Url.Action("IssueApiClientJson", "Platform", new { area = "Configuration" })',
+                revokeClient: '@Url.Action("RevokeApiClientJson", "Platform", new { area = "Configuration" })',
+                hrisIngest: '@Url.Action("IngestHrisJson", "Platform", new { area = "Configuration" })',
+                hrisApply: '@Url.Action("ApplyHrisJson", "Platform", new { area = "Configuration" })',
+                outbox: '@Url.Action("OutboxJson", "Platform", new { area = "Configuration" })',
+                sweep: '@Url.Action("RunOutboxSweepJson", "Platform", new { area = "Configuration" })'
+            };
+
+            const flags = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Flags.Select(f => new
+            {
+                key = f.FeatureKey, description = f.Description, isEnabled = f.IsEnabled,
+                rollout = f.RolloutPercentage, allowedRolesCsv = f.AllowedRolesCsv
+            }), jsonOpts));
+
+            $("#flagsGrid").dxDataGrid({
+                dataSource: flags,
+                showBorders: true, rowAlternationEnabled: true, columnAutoWidth: true, paging: { pageSize: 8 },
+                columns: [
+                    { dataField: "key", caption: "Feature Key", sortOrder: "asc" },
+                    { dataField: "description", caption: "Description" },
+                    { dataField: "rollout", caption: "Rollout %", width: 90, cellTemplate: (el, o) => el.append(`${o.value}%`) },
+                    { dataField: "allowedRolesCsv", caption: "Role Restriction" },
+                    { dataField: "isEnabled", caption: "Enabled", width: 90, cellTemplate: (el, o) => el.append(o.value ? "✔" : "—") },
+                    {
+                        caption: "", width: 120, allowFiltering: false,
+                        cellTemplate: function (el, o) {
+                            const d = o.data;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "Toggle", variant: "edit", permission: "@BscPermissions.PlatformFlagsManage", onClick: async () => {
+                                    const res = await window.bscCrud.request(urls.saveFlag, { method: "POST", uiAction: "Update", uiEntity: "FeatureFlag", body: { featureKey: d.key, description: d.description, isEnabled: !d.isEnabled, rolloutPercentage: d.rollout, allowedRolesCsv: d.allowedRolesCsv } });
+                                    if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                    window.bscCrud.notifySuccess(res.message); location.reload();
+                                }}
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            $("#btnAddFlag").on("click", async function () {
+                const key = prompt("Feature key (e.g. BranchRankings):", "");
+                if (!key) return;
+                const description = prompt("Description:", "") || null;
+                const rollout = parseInt(prompt("Rollout percentage (0-100):", "100"), 10);
+                const roles = prompt("Restrict to roles (CSV, optional):", "") || null;
+                const res = await window.bscCrud.request(urls.saveFlag, { method: "POST", uiAction: "Create", uiEntity: "FeatureFlag", body: { featureKey: key, description: description, isEnabled: true, rolloutPercentage: rollout, allowedRolesCsv: roles } });
+                if (!res.ok) { window.bscCrud.notifyError(res.error || "Save failed."); return; }
+                window.bscCrud.notifySuccess(res.message); location.reload();
+            });
+
+            // --- API clients -------------------------------------------------------------
+            const clients = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.ApiClients.Select(c => new
+            {
+                id = c.Id, name = c.ClientName, prefix = c.ApiKeyPrefix, scopes = c.ScopesCsv,
+                isActive = c.IsActive, lastUsedAtUtc = c.LastUsedAtUtc
+            }), jsonOpts));
+            $("#clientsGrid").dxDataGrid({
+                dataSource: clients,
+                showBorders: true, columnAutoWidth: true, paging: { pageSize: 6 },
+                columns: [
+                    { dataField: "name", caption: "Client" },
+                    { dataField: "prefix", caption: "Key Prefix", width: 90, cellTemplate: (el, o) => el.append(`<code>${o.value}…</code>`) },
+                    { dataField: "scopes", caption: "Scopes" },
+                    { dataField: "isActive", caption: "Active", width: 80, cellTemplate: (el, o) => el.append(o.value ? "✔" : "revoked") },
+                    {
+                        caption: "", width: 110, allowFiltering: false,
+                        cellTemplate: function (el, o) {
+                            const d = o.data;
+                            if (!d.isActive) return;
+                            window.bscCrud.createActionButtons(el, [
+                                { text: "Revoke", variant: "danger", permission: "@BscPermissions.PlatformApiClientsManage", onClick: async () => {
+                                    if (!confirm("Revoke API client '" + d.name + "'?")) return;
+                                    const res = await window.bscCrud.request(urls.revokeClient + "?id=" + d.id, { method: "POST", uiAction: "Archive", uiEntity: "SystemApiClient" });
+                                    if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                    window.bscCrud.notifySuccess(res.message); location.reload();
+                                }}
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            $("#btnIssueClient").on("click", async function () {
+                const name = prompt("Client name (system calling the API):", "");
+                if (!name) return;
+                const scopes = prompt("Scopes (CSV):", "reports.read") || "reports.read";
+                const res = await window.bscCrud.request(urls.issueClient, { method: "POST", uiAction: "Create", uiEntity: "SystemApiClient", body: { clientName: name, scopesCsv: scopes } });
+                if (!res.ok) { window.bscCrud.notifyError(res.error || "Issue failed."); return; }
+                const popup = $("#platformPopup").dxPopup({
+                    title: "API Client Issued", width: 560, height: "auto", visible: true, dragEnabled: false,
+                    contentTemplate: () => $("<div style='font-size:13px;'>")
+                        .append("<p><strong>Copy the key now — it is shown only once and stored only as a SHA-256 hash.</strong></p>")
+                        .append(`<p style='font-family:monospace;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px;word-break:break-all;'>${res.rawKey}</p>`)
+                }).dxPopup("instance");
+                popup.show();
+            });
+
+            // --- HRIS ----------------------------------------------------------------------
+            $("#btnHrisIngest").on("click", async function () {
+                let payload;
+                try { payload = JSON.parse($("#hrisPayload").val()); }
+                catch { $("#hrisResult").html("<span style='color:#dc2626;'>Invalid JSON payload.</span>"); return; }
+                const res = await window.bscCrud.request(urls.hrisIngest, { method: "POST", uiAction: "Import", uiEntity: "HrisEmployeeSnapshot", body: payload });
+                $("#hrisResult").html(`<span style='color:${res.ok ? '#16a34a' : '#dc2626'};'>${window.bscCrud.escapeHtml(res.ok ? res.message : (res.error || "Ingest failed."))}</span>`);
+            });
+
+            $("#btnHrisApply").on("click", async function () {
+                if (!confirm("Apply all unapplied HRIS snapshots to the employee master?")) return;
+                const res = await window.bscCrud.request(urls.hrisApply, { method: "POST", uiAction: "Import", uiEntity: "HrisEmployeeSnapshot" });
+                $("#hrisResult").html(`<span style='color:${res.ok ? '#16a34a' : '#dc2626'};'>${window.bscCrud.escapeHtml(res.ok ? res.message : (res.error || "Apply failed."))}</span>`);
+            });
+
+            // --- Outbox -----------------------------------------------------------------------
+            async function loadOutbox() {
+                const res = await window.bscCrud.request(urls.outbox, { method: "GET", showLoading: false });
+                const rows = res.ok && Array.isArray(res.data) ? res.data : [];
+                $("#outboxGrid").dxDataGrid({
+                    dataSource: rows,
+                    showBorders: true, columnAutoWidth: true, paging: { pageSize: 8 },
+                    columns: [
+                        { dataField: "id", caption: "#", width: 70 },
+                        { dataField: "eventType", caption: "Event Type" },
+                        { dataField: "occurredAtUtc", caption: "Occurred", dataType: "datetime", width: 140 },
+                        { dataField: "retryCount", caption: "Retries", width: 80 },
+                        { dataField: "lastError", caption: "Last Error" }
+                    ]
+                }).dxDataGrid("instance");
+            }
+            $("#btnRunSweep").on("click", async function () {
+                const res = await window.bscCrud.request(urls.sweep, { method: "POST", uiAction: "Update", uiEntity: "IntegrationOutboxMessage" });
+                if (!res.ok) { window.bscCrud.notifyError(res.error || "Sweep failed."); return; }
+                window.bscCrud.notifySuccess(res.message);
+                loadOutbox();
+            });
+            loadOutbox();
+        })();
+    </script>
+}

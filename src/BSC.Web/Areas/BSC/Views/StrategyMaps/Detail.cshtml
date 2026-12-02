@@ -1,0 +1,25 @@
+@model BSC.Application.Scorecard.StrategyMapDesignerDto
+@{
+    ViewData["Title"] = $"Edit Strategy Map {Model.MapCode}";
+}
+
+<div class="card">
+    <h1 style="margin:0 0 12px;font-size:20px;">Edit Strategy Map: @Model.MapCode — @Model.Title</h1>
+    <form asp-action="Update" method="post" style="display:grid;gap:10px;">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="Id" value="@Model.Id" />
+        <label style="font-size:12px;">Title</label>
+        <input type="text" name="Title" value="@Model.Title" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <label style="font-size:12px;">Primary Theme</label>
+        <input type="text" name="PrimaryTheme" value="@Model.PrimaryTheme" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <label style="font-size:12px;">Vision Statement</label>
+        <textarea name="VisionStatement" rows="2" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;">@Model.VisionStatement</textarea>
+        <label style="font-size:12px;">Mission Statement</label>
+        <textarea name="MissionStatement" rows="2" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;">@Model.MissionStatement</textarea>
+        <label style="font-size:13px;"><input type="checkbox" name="IsActiveBlueprint" value="true" checked /> Active Blueprint</label>
+        <div style="display:flex;gap:10px;">
+            <button type="submit" style="padding:8px 16px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Save Changes</button>
+            <a asp-action="Designer" asp-route-id="@Model.Id" style="padding:8px 14px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;">Open Designer</a>
+        </div>
+    </form>
+</div>

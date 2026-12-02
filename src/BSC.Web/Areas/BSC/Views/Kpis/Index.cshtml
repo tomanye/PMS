@@ -1,0 +1,528 @@
+@using System.Text.Json
+@using BSC.Domain.Scorecard
+@using BSC.Shared
+@inject BSC.Application.Abstractions.ICurrentUserContext CurrentUser
+@{
+    ViewData["Title"] = "KPI Definitions & Targets";
+    var units = ViewBag.OrgUnits as IReadOnlyList<BSC.Domain.Organization.OrgUnit> ?? [];
+    var objectives = ViewBag.Objectives as IReadOnlyList<StrategicObjective> ?? [];
+    var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+    var unitsJson = JsonSerializer.Serialize(units.Select(u => new
+    {
+        id = u.Id,
+        label = $"{u.Code} — {u.Name} ({u.HierarchyLevel})",
+        level = (int)u.HierarchyLevel
+    }), jsonOpts);
+
+    var objectivesJson = JsonSerializer.Serialize(objectives.Select(o => new
+    {
+        id = o.Id,
+        label = $"[{o.Perspective}] {o.Code} — {o.Title}"
+    }), jsonOpts);
+
+    var levelsJson = JsonSerializer.Serialize(Enum.GetValues<OrgHierarchyLevel>().Select(v => new { id = (int)v, name = v.ToString() }), jsonOpts);
+    var polaritiesJson = JsonSerializer.Serialize(Enum.GetValues<KpiPolarity>().Select(v => new { id = (int)v, name = v.ToString() }), jsonOpts);
+    var inverseModesJson = JsonSerializer.Serialize(Enum.GetValues<InverseCalculationMode>().Select(v => new { id = (int)v, name = v.ToString() }), jsonOpts);
+    var frequenciesJson = JsonSerializer.Serialize(Enum.GetValues<CycleFrequency>().Select(v => new { id = (int)v, name = v.ToString() }), jsonOpts);
+    var measurementTypesJson = JsonSerializer.Serialize(Enum.GetValues<KpiMeasurementType>().Select(v => new { id = (int)v, name = v.ToString() }), jsonOpts);
+    var aggMethodsJson = JsonSerializer.Serialize(Enum.GetValues<KpiAggregationMethod>().Select(v => new { id = (int)v, name = v.ToString() }), jsonOpts);
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">KPI Definitions &amp; Scoring Governance</h1>
+        <p class="bsc-page-subtitle">Define weighted KPIs, measurement types, polarity, custom formulas, baselines, and annual targets across cascading scorecards.</p>
+    </div>
+    <div class="bsc-toolbar-actions">
+        <permission-guard require-permission="@BscPermissions.KpisExport">
+            <button type="button" id="btnExportKpisExcel" class="bsc-btn bsc-btn-secondary">Export Excel</button>
+            <button type="button" id="btnExportKpisPdf" class="bsc-btn bsc-btn-secondary">Export PDF</button>
+        </permission-guard>
+        <permission-guard require-permission="@BscPermissions.KpisCreate">
+            <button type="button" id="btnAddKpi" class="bsc-btn bsc-btn-primary">+ New KPI Definition</button>
+        </permission-guard>
+    </div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <div class="bsc-filter-group">
+            <label style="font-size:12px;font-weight:600;color:#475569;display:flex;align-items:center;gap:6px;">
+                <input type="checkbox" id="chkIncludeArchivedKpis" />
+                <span>Include Archived KPIs</span>
+            </label>
+        </div>
+        <div class="bsc-filter-group">
+            <button type="button" id="btnRefreshKpis" class="bsc-btn bsc-btn-secondary">Refresh Grid</button>
+        </div>
+    </div>
+    <div id="kpisGrid"></div>
+</div>
+
+@section Scripts {
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script src="~/js/bsc-crud.js"></script>
+    <script>
+        (function () {
+            const orgUnits = @Html.Raw(unitsJson);
+            const objectives = @Html.Raw(objectivesJson);
+            const levels = @Html.Raw(levelsJson);
+            const polarities = @Html.Raw(polaritiesJson);
+            const inverseModes = @Html.Raw(inverseModesJson);
+            const frequencies = @Html.Raw(frequenciesJson);
+            const measurementTypes = @Html.Raw(measurementTypesJson);
+            const aggMethods = @Html.Raw(aggMethodsJson);
+
+            const urls = {
+                list: "@Url.Action("ListJson", "Kpis", new { area = "BSC" })",
+                get: "@Url.Action("GetJson", "Kpis", new { area = "BSC" })",
+                create: "@Url.Action("CreateJson", "Kpis", new { area = "BSC" })",
+                update: "@Url.Action("UpdateJson", "Kpis", new { area = "BSC" })",
+                archive: "@Url.Action("ArchiveJson", "Kpis", new { area = "BSC" })",
+                restore: "@Url.Action("RestoreJson", "Kpis", new { area = "BSC" })",
+                del: "@Url.Action("DeleteJson", "Kpis", new { area = "BSC" })",
+                detail: "@Url.Action("Detail", "Kpis", new { area = "BSC" })"
+            };
+
+            const lookupName = (arr, id) => (arr.find(x => x.id === id) || {}).name || id;
+            let includeArchived = false;
+
+            const store = window.bscCrud.createDataStore({
+                key: "kpiId",
+                listUrl: () => `${urls.list}?includeArchived=${includeArchived}`
+            });
+
+            const grid = $("#kpisGrid").dxDataGrid({
+                dataSource: store,
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                wordWrapEnabled: true,
+                searchPanel: { visible: true, width: 260, placeholder: "Search KPI code, name, owner..." },
+                filterRow: { visible: true },
+                headerFilter: { visible: true },
+                paging: { pageSize: 15 },
+                pager: { showPageSizeSelector: true, allowedPageSizes: [10, 15, 30, 50], showInfo: true },
+                columns: [
+                    { dataField: "kpiCode", caption: "Code", width: 115, sortOrder: "asc" },
+                    {
+                        dataField: "kpiName",
+                        caption: "KPI Name & Owner",
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            $("<div>").css("fontWeight", "600").text(d.kpiName || "").appendTo(el);
+                            $("<div>").css({ fontSize: "12px", color: "#64748b" }).text(
+                                `Owner: ${d.ownerEmployeeId || "Unassigned"} • Unit: ${d.unitOfMeasure || ""}`
+                            ).appendTo(el);
+                        }
+                    },
+                    {
+                        dataField: "objectiveTitle",
+                        caption: "Objective & Perspective",
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            $("<div>").text(d.objectiveTitle || "").appendTo(el);
+                            $("<div>").css({ fontSize: "11px", color: "#64748b" }).text(d.perspectiveName || "").appendTo(el);
+                        }
+                    },
+                    { dataField: "orgUnitName", caption: "Org Unit" },
+                    {
+                        caption: "Target / Actual",
+                        width: 130,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            const tgt = d.targetValue !== null && d.targetValue !== undefined ? Number(d.targetValue).toLocaleString(undefined, { maximumFractionDigits: 2 }) : "—";
+                            const act = d.actualValue !== null && d.actualValue !== undefined ? Number(d.actualValue).toLocaleString(undefined, { maximumFractionDigits: 2 }) : "—";
+                            $("<span>").addClass("tabular").text(`${tgt} / ${act}`).appendTo(el);
+                        }
+                    },
+                    { dataField: "weightPercent", caption: "Weight %", width: 90, format: { type: "fixedPoint", precision: 1 } },
+                    {
+                        dataField: "achievementPercent",
+                        caption: "Score / Status",
+                        width: 155,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            const ach = Number(d.achievementPercent || 0);
+                            const cls = ach >= 80 ? "badge-ok" : ach >= 60 ? "badge-risk" : "badge-off";
+                            window.bscCrud.renderBadge(el, `${ach.toFixed(1)}% (${d.performanceStatus})`, cls);
+                        }
+                    },
+                    {
+                        caption: "Actions",
+                        width: 280,
+                        allowFiltering: false,
+                        allowSorting: false,
+                        cellTemplate: function (el, opts) {
+                            const d = opts.data;
+                            window.bscCrud.createActionButtons(el, [
+                                {
+                                    text: "Engine",
+                                    variant: "view",
+                                    permission: "@BscPermissions.KpisRead",
+                                    onClick: () => { window.location.href = `${urls.detail}?id=${d.kpiId}`; }
+                                },
+                                {
+                                    text: "View",
+                                    variant: "view",
+                                    permission: "@BscPermissions.KpisRead",
+                                    onClick: () => openViewModal(d.kpiId)
+                                },
+                                {
+                                    text: "Edit",
+                                    variant: "edit",
+                                    permission: "@BscPermissions.KpisUpdate",
+                                    onClick: () => openEditModal(d.kpiId)
+                                },
+                                {
+                                    text: "Archive",
+                                    variant: "warn",
+                                    permission: "@BscPermissions.KpisDelete",
+                                    onClick: () => archiveKpi(d)
+                                },
+                                {
+                                    text: "Delete",
+                                    variant: "danger",
+                                    permission: "@BscPermissions.KpisDelete",
+                                    onClick: () => deleteKpi(d)
+                                }
+                            ]);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            function openCreateModal() {
+                const defaultObj = objectives[0] || { id: 1 };
+                const defaultUnit = orgUnits[0] || { id: 1, level: 1 };
+                window.bscCrud.openFormModal({
+                    title: "Create KPI Definition",
+                    subtitle: "Configure KPI polarity, weight, baseline, annual target, and owner.",
+                    saveUrl: urls.create,
+                    submitText: "Create KPI",
+                    width: "min(860px, 95vw)",
+                    formData: {
+                        code: "",
+                        name: "",
+                        objectiveId: defaultObj.id,
+                        orgUnitId: defaultUnit.id,
+                        hierarchyLevel: defaultUnit.level || 1,
+                        unitOfMeasure: "%",
+                        polarity: 1,
+                        inverseMode: 1,
+                        reportingFrequency: 2,
+                        weightPercent: 25,
+                        baselineValue: 0,
+                        annualTargetValue: 100,
+                        ownerEmployeeId: "",
+                        formulaDescription: "",
+                        rangeMinValue: null,
+                        rangeMaxValue: null
+                    },
+                    onFieldDataChanged: function (e) {
+                        if (e.dataField === "orgUnitId") {
+                            const unit = orgUnits.find(u => u.id === e.value);
+                            if (unit) e.component.updateData("hierarchyLevel", unit.level);
+                        }
+                    },
+                    items: [
+                        { dataField: "code", label: { text: "KPI Code" }, isRequired: true, editorOptions: { placeholder: "e.g. KPI-NPS" }, validationRules: [{ type: "required" }, { type: "stringLength", max: 32 }] },
+                        { dataField: "name", label: { text: "KPI Name" }, isRequired: true, validationRules: [{ type: "required" }, { type: "stringLength", max: 250 }] },
+                        {
+                            dataField: "objectiveId",
+                            colSpan: 2,
+                            label: { text: "Strategic Objective" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: objectives, valueExpr: "id", displayExpr: "label", searchEnabled: true },
+                            validationRules: [{ type: "required" }]
+                        },
+                        {
+                            dataField: "orgUnitId",
+                            label: { text: "Organizational Unit" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: orgUnits, valueExpr: "id", displayExpr: "label", searchEnabled: true },
+                            validationRules: [{ type: "required" }]
+                        },
+                        {
+                            dataField: "hierarchyLevel",
+                            label: { text: "Hierarchy Tier" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: levels, valueExpr: "id", displayExpr: "name" }
+                        },
+                        { dataField: "unitOfMeasure", label: { text: "Unit of Measure" }, isRequired: true, editorOptions: { placeholder: "%, ETB, Days" }, validationRules: [{ type: "required" }, { type: "stringLength", max: 40 }] },
+                        {
+                            dataField: "reportingFrequency",
+                            label: { text: "Reporting Frequency" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: frequencies, valueExpr: "id", displayExpr: "name" }
+                        },
+                        {
+                            dataField: "polarity",
+                            label: { text: "Polarity" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: polarities, valueExpr: "id", displayExpr: "name" }
+                        },
+                        {
+                            dataField: "inverseMode",
+                            label: { text: "Inverse Mode" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: inverseModes, valueExpr: "id", displayExpr: "name" }
+                        },
+                        {
+                            dataField: "weightPercent",
+                            label: { text: "Weight (%)" },
+                            isRequired: true,
+                            editorType: "dxNumberBox",
+                            editorOptions: { min: 0.01, max: 100, step: 0.5 },
+                            validationRules: [{ type: "required" }, { type: "range", min: 0.01, max: 100 }]
+                        },
+                        {
+                            dataField: "baselineValue",
+                            label: { text: "Baseline (መነሻ)" },
+                            isRequired: true,
+                            editorType: "dxNumberBox",
+                            editorOptions: { step: 0.5 },
+                            validationRules: [{ type: "required" }]
+                        },
+                        {
+                            dataField: "annualTargetValue",
+                            label: { text: "Annual Target (ዓመታዊ ዕቅድ)" },
+                            isRequired: true,
+                            editorType: "dxNumberBox",
+                            editorOptions: { step: 0.5 },
+                            validationRules: [{ type: "required" }]
+                        },
+                        { dataField: "ownerEmployeeId", label: { text: "Owner Employee ID" }, editorOptions: { placeholder: "e.g. 00001001" } },
+                        { dataField: "rangeMinValue", label: { text: "Range Min (if Range)" }, editorType: "dxNumberBox" },
+                        { dataField: "rangeMaxValue", label: { text: "Range Max (if Range)" }, editorType: "dxNumberBox" },
+                        { dataField: "formulaDescription", colSpan: 2, label: { text: "Formula / Data Source Description" }, editorType: "dxTextArea", editorOptions: { minHeight: 64 } }
+                    ],
+                    onSaved: () => grid.refresh()
+                });
+            }
+
+            async function openViewModal(id) {
+                const res = await window.bscCrud.request(`${urls.get}?id=${id}`, { loadingMessage: "Loading KPI..." });
+                if (!res.ok) return;
+                const d = res.data;
+                window.bscCrud.openDetailModal({
+                    title: `${d.code} — ${d.name}`,
+                    subtitle: d.nameAm || d.objectiveTitle,
+                    width: "min(840px, 95vw)",
+                    sections: [
+                        {
+                            title: "Strategic Context",
+                            fields: [
+                                { label: "KPI Code", value: d.code },
+                                { label: "KPI Name (አማርኛ)", value: d.nameAm },
+                                { label: "Objective", value: d.objectiveTitle },
+                                { label: "Perspective", value: d.perspectiveName },
+                                { label: "Organizational Unit", value: d.orgUnitName },
+                                { label: "Hierarchy Tier", value: lookupName(levels, d.hierarchyLevel) },
+                                { label: "Owner Employee ID", value: d.ownerEmployeeId },
+                                { label: "Responsible Owner (ፈጻሚ)", value: d.responsibleOwnerName }
+                            ]
+                        },
+                        {
+                            title: "Measurement & Scoring Engine",
+                            fields: [
+                                { label: "Measurement Type", value: lookupName(measurementTypes, d.measurementType) },
+                                { label: "Aggregation Method", value: lookupName(aggMethods, d.aggregationMethod) },
+                                { label: "Unit & Precision", value: `${d.unitOfMeasure} (${d.decimalPrecision} decimals)` },
+                                { label: "Polarity / Inverse Mode", value: `${lookupName(polarities, d.polarity)} / ${lookupName(inverseModes, d.inverseMode)}` },
+                                { label: "Reporting Frequency", value: lookupName(frequencies, d.reportingFrequency) },
+                                { label: "Weight (%)", value: `${Number(d.weightPercent || 0).toFixed(1)}%` },
+                                { label: "Baseline / Annual Target", value: `${d.baselineValue} → ${d.annualTargetValue}` },
+                                { label: "Latest Actual / Score", value: `${d.latestActualValue ?? "—"} (${Number(d.latestAchievementPercent || 0).toFixed(1)}% — ${d.latestPerformanceStatus})` }
+                            ]
+                        },
+                        {
+                            title: "Formula & Record State",
+                            fields: [
+                                { label: "Formula Expression", value: d.formulaExpression },
+                                { label: "Formula / Source Notes", value: d.formulaDescription },
+                                { label: "Record Status", value: d.isArchived ? "Archived" : "Active", badgeClass: d.isArchived ? "badge-archived" : "badge-ok" }
+                            ]
+                        }
+                    ],
+                    actions: [
+                        { text: "Quarterly Targets & Versioning", onClick: () => { window.location.href = `${urls.detail}?id=${d.id}`; } },
+                        ...(d.isArchived && window.bscCrud.can("@BscPermissions.KpisDelete") ? [{
+                            text: "Restore KPI",
+                            type: "success",
+                            onClick: async () => {
+                                const r = await window.bscCrud.request(`${urls.restore}?id=${d.id}`, { method: "POST" });
+                                if (r.ok) { window.bscCrud.notifySuccess(r.data.message); grid.refresh(); }
+                            }
+                        }] : []),
+                        ...(window.bscCrud.can("@BscPermissions.KpisUpdate")
+                            ? [{ text: "Edit KPI", type: "default", stylingMode: "contained", onClick: () => openEditModal(d.id) }]
+                            : [])
+                    ]
+                });
+            }
+
+            async function openEditModal(id) {
+                const res = await window.bscCrud.request(`${urls.get}?id=${id}`, { loadingMessage: "Loading KPI..." });
+                if (!res.ok) return;
+                const d = res.data;
+
+                window.bscCrud.openFormModal({
+                    title: `Edit KPI — ${d.code}`,
+                    subtitle: "Modify bilingual KPI name, measurement engine settings, targets, and formula.",
+                    saveUrl: urls.update,
+                    submitText: "Save Changes",
+                    width: "min(900px, 95vw)",
+                    formData: {
+                        id: d.id,
+                        name: d.name,
+                        nameAm: d.nameAm || "",
+                        objectiveId: d.objectiveId,
+                        orgUnitId: d.orgUnitId,
+                        hierarchyLevel: d.hierarchyLevel,
+                        unitOfMeasure: d.unitOfMeasure,
+                        measurementType: d.measurementType,
+                        aggregationMethod: d.aggregationMethod,
+                        decimalPrecision: d.decimalPrecision,
+                        polarity: d.polarity,
+                        inverseMode: d.inverseMode,
+                        reportingFrequency: d.reportingFrequency,
+                        weightPercent: d.weightPercent,
+                        baselineValue: d.baselineValue,
+                        annualTargetValue: d.annualTargetValue,
+                        rangeMinValue: d.rangeMinValue,
+                        rangeMaxValue: d.rangeMaxValue,
+                        ownerEmployeeId: d.ownerEmployeeId || "",
+                        responsibleOwnerName: d.responsibleOwnerName || "",
+                        formulaDescription: d.formulaDescription || "",
+                        formulaExpression: d.formulaExpression || ""
+                    },
+                    items: [
+                        { dataField: "name", label: { text: "KPI Name (English)" }, isRequired: true, validationRules: [{ type: "required" }, { type: "stringLength", max: 250 }] },
+                        { dataField: "nameAm", label: { text: "KPI Name (አማርኛ)" } },
+                        {
+                            dataField: "objectiveId",
+                            colSpan: 2,
+                            label: { text: "Strategic Objective" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: objectives, valueExpr: "id", displayExpr: "label", searchEnabled: true }
+                        },
+                        {
+                            dataField: "orgUnitId",
+                            label: { text: "Organizational Unit" },
+                            isRequired: true,
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: orgUnits, valueExpr: "id", displayExpr: "label", searchEnabled: true }
+                        },
+                        {
+                            dataField: "hierarchyLevel",
+                            label: { text: "Hierarchy Tier" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: levels, valueExpr: "id", displayExpr: "name" }
+                        },
+                        { dataField: "unitOfMeasure", label: { text: "Unit of Measure" }, isRequired: true, validationRules: [{ type: "required" }] },
+                        {
+                            dataField: "measurementType",
+                            label: { text: "Measurement Type" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: measurementTypes, valueExpr: "id", displayExpr: "name" }
+                        },
+                        {
+                            dataField: "aggregationMethod",
+                            label: { text: "Aggregation Method" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: aggMethods, valueExpr: "id", displayExpr: "name" }
+                        },
+                        { dataField: "decimalPrecision", label: { text: "Decimal Precision" }, editorType: "dxNumberBox", editorOptions: { min: 0, max: 4 } },
+                        {
+                            dataField: "polarity",
+                            label: { text: "Polarity" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: polarities, valueExpr: "id", displayExpr: "name" }
+                        },
+                        {
+                            dataField: "inverseMode",
+                            label: { text: "Inverse Mode" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: inverseModes, valueExpr: "id", displayExpr: "name" }
+                        },
+                        {
+                            dataField: "reportingFrequency",
+                            label: { text: "Reporting Frequency" },
+                            editorType: "dxSelectBox",
+                            editorOptions: { dataSource: frequencies, valueExpr: "id", displayExpr: "name" }
+                        },
+                        {
+                            dataField: "weightPercent",
+                            label: { text: "Weight (%)" },
+                            isRequired: true,
+                            editorType: "dxNumberBox",
+                            editorOptions: { min: 0.01, max: 100, step: 0.5 },
+                            validationRules: [{ type: "required" }, { type: "range", min: 0.01, max: 100 }]
+                        },
+                        { dataField: "baselineValue", label: { text: "Baseline Value" }, isRequired: true, editorType: "dxNumberBox" },
+                        { dataField: "annualTargetValue", label: { text: "Annual Target Value" }, isRequired: true, editorType: "dxNumberBox" },
+                        { dataField: "rangeMinValue", label: { text: "Range Min" }, editorType: "dxNumberBox" },
+                        { dataField: "rangeMaxValue", label: { text: "Range Max" }, editorType: "dxNumberBox" },
+                        { dataField: "ownerEmployeeId", label: { text: "Owner Employee ID" } },
+                        { dataField: "responsibleOwnerName", label: { text: "Responsible Owner (ፈጻሚ)" } },
+                        { dataField: "formulaExpression", colSpan: 2, label: { text: "Custom Formula Expression" }, editorOptions: { placeholder: "e.g. (Actual / Target) * 100" } },
+                        { dataField: "formulaDescription", colSpan: 2, label: { text: "Formula Description / Data Source" }, editorType: "dxTextArea", editorOptions: { minHeight: 60 } }
+                    ],
+                    onSaved: () => grid.refresh()
+                });
+            }
+
+            async function archiveKpi(d) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Archive KPI Definition",
+                    messageText: `Archive KPI "${d.kpiCode} — ${d.kpiName}"?`
+                });
+                if (!confirmed) return;
+
+                const res = await window.bscCrud.request(`${urls.archive}?id=${d.kpiId}`, { method: "POST", loadingMessage: "Archiving KPI..." });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    grid.refresh();
+                }
+            }
+
+            async function deleteKpi(d) {
+                const confirmed = await window.bscCrud.confirmAction({
+                    title: "Delete KPI Definition",
+                    messageText: `Permanently delete KPI "${d.kpiCode} — ${d.kpiName}"?`,
+                    subText: "Deletion is blocked if child cascaded KPIs or performance records exist."
+                });
+                if (!confirmed) return;
+
+                const res = await window.bscCrud.request(`${urls.del}?id=${d.kpiId}`, { method: "POST", loadingMessage: "Deleting KPI..." });
+                if (res.ok) {
+                    window.bscCrud.notifySuccess(res.data && res.data.message);
+                    grid.refresh();
+                }
+            }
+
+            $("#btnAddKpi").on("click", openCreateModal);
+            $("#btnExportKpisExcel").on("click", () => window.bscCrud.exportDataGridExcel(grid, "kpi-definitions"));
+            $("#btnExportKpisPdf").on("click", () => window.bscCrud.exportDataGridPdf(grid, "kpi-definitions", "KPI Definitions & Scoring Governance"));
+            $("#btnRefreshKpis").on("click", () => grid.refresh());
+            $("#chkIncludeArchivedKpis").on("change", function () {
+                includeArchived = this.checked;
+                grid.refresh();
+            });
+        })();
+    </script>
+}

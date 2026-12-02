@@ -1,0 +1,64 @@
+@using BSC.Shared
+@inject BSC.Application.Abstractions.ICurrentUserContext CurrentUser
+@model BSC.Application.Scorecard.ObjectiveDetailDto
+@{
+    ViewData["Title"] = $"Objective {Model.Summary.Code}";
+    var canUpdate = CurrentUser.HasPermission(BscPermissions.ObjectivesUpdate);
+}
+
+<div class="card">
+    <h1 style="margin:0 0 8px;font-size:20px;">@Model.Summary.Code — @Model.Summary.Title</h1>
+    <p style="margin:0 0 12px;color:#64748b;font-size:13px;">
+        Perspective: <strong>@Model.Summary.Perspective</strong> | OrgUnit: <strong>@Model.Summary.OrgUnitName</strong> | Live Score: <strong>@Model.Summary.ActualScorePercent.ToString("F1")%</strong> | Weight: <strong>@Model.Summary.WeightPercent.ToString("F1")%</strong>
+    </p>
+    @if (canUpdate)
+    {
+        <form asp-action="Update" method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="Id" value="@Model.Summary.Id" />
+            <input type="text" name="Title" value="@Model.Summary.Title" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <select name="Perspective" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var p in Enum.GetValues<BSC.Shared.PerspectiveKind>())
+                {
+                    <option value="@p" selected="@(p == Model.Summary.Perspective)">@p</option>
+                }
+            </select>
+            <input type="number" step="0.5" name="WeightPercent" value="@Model.Summary.WeightPercent" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <input type="number" step="0.5" name="TargetScore" value="@Model.Summary.TargetScore" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <input type="text" name="OwnerEmployeeId" value="@Model.Summary.OwnerEmployeeId" placeholder="Owner EmployeeId" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <input type="text" name="Description" value="@Model.Summary.Description" placeholder="Description" style="grid-column:1/-1;padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <button type="submit" style="padding:8px 16px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Save Objective</button>
+        </form>
+    }
+    else if (!string.IsNullOrWhiteSpace(Model.Summary.Description))
+    {
+        <div style="padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;color:#334155;">
+            @Model.Summary.Description
+        </div>
+    }
+</div>
+
+<div class="card">
+    <h2 style="margin:0 0 10px;font-size:16px;">Audit Trail History</h2>
+    <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead>
+            <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                <th style="padding:6px;">Timestamp (UTC)</th>
+                <th>Actor</th>
+                <th>Action</th>
+                <th>Changes Snapshot</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var a in Model.AuditHistory)
+            {
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:6px;">@a.OccurredAtUtc.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                    <td>@a.ActorId</td>
+                    <td>@a.ActionType</td>
+                    <td style="font-family:monospace;word-break:break-all;">@a.ChangesJson</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>

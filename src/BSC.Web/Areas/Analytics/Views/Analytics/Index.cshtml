@@ -1,0 +1,21 @@
+@model BSC.Application.Analytics.Dashboard207010SnapshotDto
+@{
+    ViewData["Title"] = "20-70-10 Analytics & BI Exports";
+}
+<div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+    <div>
+        <h1 style="margin:0;font-size:20px;">20-70-10 Calibration &amp; Business Intelligence</h1>
+        <p style="margin:4px 0 0;color:#64748b;font-size:13px;">@Model.ScopeLabel — @Model.ScopedEmployeeCount Scoped Employees</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a asp-action="Reports" style="padding:8px 14px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;font-size:13px;">Report Builder (13 Types)</a>
+        <a asp-action="AiInsights" style="padding:8px 14px;background:#7c3aed;color:#fff;text-decoration:none;border-radius:6px;font-size:13px;">AI Performance Insights</a>
+        <a asp-action="ExportCsv" style="padding:8px 14px;background:#0f172a;color:#fff;text-decoration:none;border-radius:6px;font-size:13px;">Export 20-70-10 CSV</a>
+    </div>
+</div>
+<div class="grid-4">
+    <div class="card"><div style="font-size:12px;color:#64748b;">Enterprise Avg Score</div><div style="font-size:26px;font-weight:700;">@Model.Distribution207010.EnterpriseAverageScoreOutOf5.ToString("F2") / 5.00</div></div>
+    <div class="card"><div style="font-size:12px;color:#64748b;">Top 20% Performers</div><div style="font-size:26px;font-weight:700;color:#16a34a;">@Model.Distribution207010.Top20Count</div></div>
+    <div class="card"><div style="font-size:12px;color:#64748b;">Middle 70% Core</div><div style="font-size:26px;font-weight:700;color:#2563eb;">@Model.Distribution207010.Middle70Count</div></div>
+    <div class="card"><div style="font-size:12px;color:#64748b;">Bottom 10% (PIP Eligible)</div><div style="font-size:26px;font-weight:700;color:#dc2626;">@Model.Distribution207010.Bottom10Count</div></div>
+</div>

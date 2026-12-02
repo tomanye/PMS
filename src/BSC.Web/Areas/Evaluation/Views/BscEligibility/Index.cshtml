@@ -1,0 +1,468 @@
+@using System.Text.Json
+@using BSC.Domain.Evaluation
+@model BSC.Web.Areas.Evaluation.Controllers.BscEligibilityPageVm
+@{
+    ViewData["Title"] = "Employee BSC Eligibility & Non-Eligibility";
+    var selectedPeriod = Model.Periods.FirstOrDefault(p => p.Id == Model.SelectedPeriodId);
+    var periodStart = (selectedPeriod?.StartDate ?? DateOnly.FromDateTime(DateTime.UtcNow)).ToString("yyyy-MM-dd");
+    var periodEnd = (selectedPeriod?.EndDate ?? DateOnly.FromDateTime(DateTime.UtcNow)).ToString("yyyy-MM-dd");
+    var gridJson = JsonSerializer.Serialize(Model.Records, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+    <style>
+        .elig-stat-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; }
+        .elig-stat-label { font-size: 12px; color: #64748b; text-transform: uppercase; letter-spacing: 0.04em; }
+        .elig-stat-value { font-size: 24px; font-weight: 700; margin-top: 4px; color: #0f172a; }
+        .badge-prorated { background: #fef3c7; color: #92400e; }
+        .badge-locked { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; margin-left: 4px; }
+    </style>
+}
+
+<div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;">
+        <div>
+            <h1 style="margin:0 0 4px;font-size:20px;">Employee BSC Eligibility &amp; Non-Eligibility Governance</h1>
+            <p style="margin:0;color:#64748b;font-size:13px;">
+                Active Period: <strong>@Model.Summary.PeriodCode — @Model.Summary.PeriodName</strong> (@periodStart to @periodEnd).
+                Non-eligible employees are excluded from department/division rollups and locked against accidental score edits.
+            </p>
+        </div>
+        @if (!Model.CanManageEligibility)
+        {
+            <span class="badge badge-locked">Read-Only Viewer Mode</span>
+        }
+    </div>
+
+    <form asp-action="Index" method="get" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:14px;align-items:end;">
+        <div>
+            <label style="display:block;font-size:12px;color:#475569;margin-bottom:4px;">Evaluation Period</label>
+            <select name="evaluationPeriodId" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var p in Model.Periods)
+                {
+                    <option value="@p.Id" selected="@(p.Id == Model.SelectedPeriodId)">@p.Code — @p.Name</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label style="display:block;font-size:12px;color:#475569;margin-bottom:4px;">Department / Org Unit</label>
+            <select name="orgUnitId" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+                <option value="">All Scoped Units</option>
+                @foreach (var u in Model.OrgUnits)
+                {
+                    <option value="@u.Id" selected="@(Model.SelectedOrgUnitId == u.Id)">@u.Code — @u.Name</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label style="display:block;font-size:12px;color:#475569;margin-bottom:4px;">Eligibility Status</label>
+            <select name="status" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+                <option value="">All Statuses</option>
+                @foreach (var st in Enum.GetValues<BscEligibilityStatus>())
+                {
+                    <option value="@st" selected="@(Model.SelectedStatus == st)">@st</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label style="display:block;font-size:12px;color:#475569;margin-bottom:4px;">Exclusion Reason</label>
+            <select name="reason" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+                <option value="">All Reasons</option>
+                @foreach (var r in Enum.GetValues<BscExclusionReason>())
+                {
+                    <option value="@r" selected="@(Model.SelectedReason == r)">@r</option>
+                }
+            </select>
+        </div>
+        <div>
+            <label style="display:block;font-size:12px;color:#475569;margin-bottom:4px;">Employee / Search</label>
+            <input type="text" name="search" value="@Model.Search" placeholder="ID, Name, Cost Center..." style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        </div>
+        <button type="submit" style="padding:8px 14px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Apply Filters</button>
+    </form>
+</div>
+
+<div class="grid-4">
+    <div class="elig-stat-card">
+        <div class="elig-stat-label">Total Evaluated</div>
+        <div class="elig-stat-value">@Model.Summary.TotalEvaluatedEmployees</div>
+    </div>
+    <div class="elig-stat-card" style="border-left:4px solid #16a34a;">
+        <div class="elig-stat-label">Eligible (100% Weight)</div>
+        <div class="elig-stat-value" style="color:#166534;">@Model.Summary.EligibleCount</div>
+    </div>
+    <div class="elig-stat-card" style="border-left:4px solid #d97706;">
+        <div class="elig-stat-label">Partially Eligible (Prorated)</div>
+        <div class="elig-stat-value" style="color:#92400e;">@Model.Summary.PartiallyEligibleCount</div>
+    </div>
+    <div class="elig-stat-card" style="border-left:4px solid #dc2626;">
+        <div class="elig-stat-label">Non-Eligible (Excluded)</div>
+        <div class="elig-stat-value" style="color:#991b1b;">@Model.Summary.NonEligibleCount</div>
+    </div>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:18px;">
+    <div class="card" style="margin-bottom:0;">
+        <h2 style="margin:0 0 10px;font-size:15px;">Exclusion Breakdown by Reason</h2>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            @foreach (var rb in Model.Summary.ByReason)
+            {
+                <span class="badge @(rb.Count > 0 ? "badge-off" : "badge-locked")">
+                    @rb.ReasonLabel: <strong>@rb.Count</strong>
+                </span>
+            }
+        </div>
+    </div>
+    <div class="card" style="margin-bottom:0;">
+        <h2 style="margin:0 0 10px;font-size:15px;">Department Eligibility Breakdown</h2>
+        <table style="width:100%;border-collapse:collapse;font-size:12px;">
+            <thead>
+                <tr style="text-align:left;border-bottom:1px solid #e2e8f0;color:#475569;">
+                    <th style="padding:4px;">Unit</th>
+                    <th>Eligible</th>
+                    <th>Prorated</th>
+                    <th>Non-Eligible</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var d in Model.Summary.ByDepartment)
+                {
+                    <tr style="border-bottom:1px solid #f1f5f9;">
+                        <td style="padding:4px;"><strong>@d.OrgUnitCode</strong> — @d.OrgUnitName</td>
+                        <td><span class="badge badge-ok">@d.EligibleCount</span></td>
+                        <td><span class="badge badge-risk">@d.PartiallyEligibleCount</span></td>
+                        <td><span class="badge badge-off">@d.NonEligibleCount</span></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@if (Model.CanManageEligibility)
+{
+    <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+            <div>
+                <h2 style="margin:0 0 4px;font-size:16px;">Rule-Based Period Evaluation &amp; HR Overrides</h2>
+                <p style="margin:0;color:#64748b;font-size:12px;">Derive eligibility from hire/separation/leave dates or apply authorized manual overrides with mandatory audit justification.</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <form asp-action="EvaluatePeriod" method="post" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="EvaluationPeriodId" value="@Model.SelectedPeriodId" />
+                    <input type="hidden" name="OrgUnitId" value="@Model.SelectedOrgUnitId" />
+                    <label style="font-size:12px;display:flex;align-items:center;gap:4px;">
+                        Min Active Days:
+                        <input type="number" name="MinimumActiveDays" value="30" min="1" max="366" style="width:64px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;" />
+                    </label>
+                    <label style="font-size:12px;display:flex;align-items:center;gap:4px;">
+                        <input type="checkbox" name="OverwriteManualOverrides" value="true" />
+                        Overwrite manual overrides
+                    </label>
+                    <button type="submit" style="padding:8px 14px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;">Run System Eligibility Rules</button>
+                </form>
+                <button type="button" onclick="openOverrideModal(null)" style="padding:8px 14px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">+ New Override</button>
+                <button type="button" onclick="openBulkModal()" style="padding:8px 14px;background:#475569;color:#fff;border:none;border-radius:6px;cursor:pointer;">Bulk Update Selected</button>
+            </div>
+        </div>
+    </div>
+}
+
+<div class="card">
+    <h2 style="margin:0 0 12px;font-size:16px;">Employee Eligibility Register (DevExpress GridView)</h2>
+    <div id="eligibilityGrid"></div>
+    <noscript>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;margin-top:12px;">
+            <thead>
+                <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                    <th style="padding:8px;">Employee</th>
+                    <th>Department</th>
+                    <th>Status</th>
+                    <th>Reason</th>
+                    <th>Effective Window</th>
+                    <th>Active / Total Days</th>
+                    <th>Prorated Weight</th>
+                    <th>Source &amp; Audit</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var r in Model.Records)
+                {
+                    <tr style="border-bottom:1px solid #f1f5f9;">
+                        <td style="padding:8px;"><strong>@r.EmployeeId</strong> — @r.EmployeeName</td>
+                        <td>@r.OrgUnitName (@r.CostCenter)</td>
+                        <td>@r.EligibilityStatus @(r.IsScoreLocked ? "(Score Locked)" : "")</td>
+                        <td>@r.ExclusionReason</td>
+                        <td>@r.EffectiveFrom.ToString("yyyy-MM-dd") — @r.EffectiveTo.ToString("yyyy-MM-dd")</td>
+                        <td>@r.ActiveDaysInPeriod / @r.TotalPeriodDays</td>
+                        <td>@((r.ProratedWeightFactor * 100m).ToString("F1"))%</td>
+                        <td>@(r.IsSystemDerived ? "System Rule" : "Manual Override") (@(r.ApprovedByUserId ?? "SYSTEM"))</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </noscript>
+</div>
+
+<div id="overrideModal"></div>
+<div id="bulkModal"></div>
+
+<div id="overrideFormTemplate" style="display:none;">
+    <form asp-action="OverrideEligibility" method="post" id="overrideForm" style="display:flex;flex-direction:column;gap:10px;padding:4px;">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="EvaluationPeriodId" value="@Model.SelectedPeriodId" />
+        <div>
+            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Employee</label>
+            <select name="EmployeeId" id="ovrEmployeeId" required style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+                @foreach (var emp in Model.Employees)
+                {
+                    <option value="@emp.EmployeeId">@emp.EmployeeId — @emp.FullName (@emp.CostCenter)</option>
+                }
+            </select>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div>
+                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Eligibility Status</label>
+                <select name="EligibilityStatus" id="ovrStatus" required style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+                    @foreach (var st in Enum.GetValues<BscEligibilityStatus>())
+                    {
+                        <option value="@st">@st</option>
+                    }
+                </select>
+            </div>
+            <div>
+                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Exclusion / Proration Reason</label>
+                <select name="ExclusionReason" id="ovrReason" required style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+                    @foreach (var r in Enum.GetValues<BscExclusionReason>())
+                    {
+                        <option value="@r">@r</option>
+                    }
+                </select>
+            </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
+            <div>
+                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Effective From</label>
+                <input type="date" name="EffectiveFrom" id="ovrFrom" value="@periodStart" required style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+            </div>
+            <div>
+                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Effective To</label>
+                <input type="date" name="EffectiveTo" id="ovrTo" value="@periodEnd" required style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+            </div>
+            <div>
+                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Active Days in Period</label>
+                <input type="number" name="ActiveDaysInPeriod" id="ovrActiveDays" value="0" min="0" max="366" required style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+            </div>
+        </div>
+        <div>
+            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Mandatory HR/Manager Justification</label>
+            <textarea name="Justification" id="ovrJustification" rows="3" required placeholder="Provide documented reason (leave approval ref, transfer date, or policy exception)..." style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;"></textarea>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;">
+            <button type="submit" style="padding:8px 16px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Save Eligibility Override</button>
+        </div>
+    </form>
+</div>
+
+<div id="bulkFormTemplate" style="display:none;">
+    <form asp-action="BulkUpdate" method="post" id="bulkForm" style="display:flex;flex-direction:column;gap:10px;padding:4px;">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="evaluationPeriodId" value="@Model.SelectedPeriodId" />
+        <div>
+            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Employee IDs (comma-separated)</label>
+            <textarea name="employeeIdsCsv" id="bulkEmployeeIdsCsv" rows="2" required placeholder="00000023, 00000024" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-family:monospace;"></textarea>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div>
+                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Eligibility Status</label>
+                <select name="eligibilityStatus" required style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+                    @foreach (var st in Enum.GetValues<BscEligibilityStatus>())
+                    {
+                        <option value="@st">@st</option>
+                    }
+                </select>
+            </div>
+            <div>
+                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Exclusion Reason</label>
+                <select name="exclusionReason" required style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+                    @foreach (var r in Enum.GetValues<BscExclusionReason>())
+                    {
+                        <option value="@r">@r</option>
+                    }
+                </select>
+            </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
+            <div>
+                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Effective From</label>
+                <input type="date" name="effectiveFrom" value="@periodStart" required style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+            </div>
+            <div>
+                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Effective To</label>
+                <input type="date" name="effectiveTo" value="@periodEnd" required style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+            </div>
+            <div>
+                <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Active Days (optional)</label>
+                <input type="number" name="activeDaysOverride" min="0" max="366" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+            </div>
+        </div>
+        <div>
+            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Bulk Audit Justification</label>
+            <textarea name="justification" rows="2" required placeholder="Bulk update authorization reference..." style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;"></textarea>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;">
+            <button type="submit" style="padding:8px 16px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;">Apply Bulk Update</button>
+        </div>
+    </form>
+</div>
+
+@section Scripts {
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script>
+        (function () {
+            const canManage = @Json.Serialize(Model.CanManageEligibility);
+            const gridData = @Html.Raw(gridJson);
+            const statusLabels = { 1: "Eligible", 2: "PartiallyEligible", 3: "NonEligible" };
+            const reasonLabels = {
+                0: "None", 1: "MaternityLeave", 2: "SickLeave", 3: "ExtendedLeave",
+                4: "Separated", 5: "NewHireProbation", 6: "Other"
+            };
+
+            const grid = $("#eligibilityGrid").dxDataGrid({
+                dataSource: gridData,
+                keyExpr: "id",
+                showBorders: true,
+                rowAlternationEnabled: true,
+                columnAutoWidth: true,
+                allowColumnResizing: true,
+                filterRow: { visible: true },
+                headerFilter: { visible: true },
+                searchPanel: { visible: true, width: 240, placeholder: "Search grid..." },
+                paging: { pageSize: 15 },
+                pager: { showPageSizeSelector: true, allowedPageSizes: [10, 15, 30, 50], showInfo: true },
+                selection: canManage ? { mode: "multiple", showCheckBoxesMode: "always" } : { mode: "none" },
+                columns: [
+                    {
+                        caption: "Employee",
+                        dataField: "employeeId",
+                        cellTemplate: function (container, options) {
+                            const d = options.data;
+                            $("<div>").html(`<strong>${$("<span/>").text(d.employeeId).html()}</strong> — ${$("<span/>").text(d.employeeName).html()}<div style="font-size:11px;color:#64748b;">${$("<span/>").text(d.jobTitle).html()}</div>`).appendTo(container);
+                        }
+                    },
+                    {
+                        caption: "Department",
+                        dataField: "orgUnitName",
+                        cellTemplate: function (container, options) {
+                            const d = options.data;
+                            $("<div>").text(`${d.orgUnitName} (${d.costCenter})`).appendTo(container);
+                        }
+                    },
+                    {
+                        caption: "Status",
+                        dataField: "eligibilityStatus",
+                        cellTemplate: function (container, options) {
+                            const d = options.data;
+                            const label = statusLabels[d.eligibilityStatus] || String(d.eligibilityStatus);
+                            const cls = d.eligibilityStatus === 1 ? "badge-ok" : d.eligibilityStatus === 2 ? "badge-prorated" : "badge-off";
+                            const lockHtml = d.isScoreLocked ? '<span class="badge badge-locked">Locked</span>' : '';
+                            $("<div>").html(`<span class="badge ${cls}">${label}</span>${lockHtml}`).appendTo(container);
+                        }
+                    },
+                    {
+                        caption: "Reason",
+                        dataField: "exclusionReason",
+                        cellTemplate: function (container, options) {
+                            const r = reasonLabels[options.value] || String(options.value);
+                            $("<span>").text(r).appendTo(container);
+                        }
+                    },
+                    {
+                        caption: "Effective Dates",
+                        calculateCellValue: function (d) { return `${d.effectiveFrom} → ${d.effectiveTo}`; }
+                    },
+                    {
+                        caption: "Active / Total Days",
+                        calculateCellValue: function (d) { return `${d.activeDaysInPeriod} / ${d.totalPeriodDays}`; }
+                    },
+                    {
+                        caption: "Prorated Weight",
+                        dataField: "proratedWeightFactor",
+                        format: { type: "percent", precision: 1 }
+                    },
+                    {
+                        caption: "Audit Trail",
+                        dataField: "justification",
+                        cellTemplate: function (container, options) {
+                            const d = options.data;
+                            const src = d.isSystemDerived ? "System Rule" : "Manual Override";
+                            const by = d.approvedByUserId || "SYSTEM";
+                            const note = d.justification ? $("<div/>").text(d.justification).html() : "—";
+                            $("<div>").html(`<div style="font-size:11px;font-weight:600;">${src} (${by})</div><div style="font-size:11px;color:#475569;max-width:260px;white-space:normal;">${note}</div>`).appendTo(container);
+                        }
+                    },
+                    {
+                        caption: "Action",
+                        visible: canManage,
+                        width: 110,
+                        cellTemplate: function (container, options) {
+                            $("<button>")
+                                .attr("type", "button")
+                                .text("Override")
+                                .css({ padding: "4px 10px", background: "#0f172a", color: "#fff", border: "none", borderRadius: "4px", cursor: "pointer" })
+                                .on("click", function () { openOverrideModal(options.data); })
+                                .appendTo(container);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            const overridePopup = $("#overrideModal").dxPopup({
+                title: "Update / Override Employee BSC Eligibility",
+                width: 620,
+                height: "auto",
+                showCloseButton: true,
+                contentTemplate: function (contentElement) {
+                    const tpl = $("#overrideFormTemplate").children().first().clone(true);
+                    contentElement.append(tpl);
+                }
+            }).dxPopup("instance");
+
+            const bulkPopup = $("#bulkModal").dxPopup({
+                title: "Bulk Update Employee BSC Eligibility",
+                width: 620,
+                height: "auto",
+                showCloseButton: true,
+                contentTemplate: function (contentElement) {
+                    const tpl = $("#bulkFormTemplate").children().first().clone(true);
+                    contentElement.append(tpl);
+                }
+            }).dxPopup("instance");
+
+            window.openOverrideModal = function (row) {
+                overridePopup.show();
+                const content = overridePopup.content();
+                if (row) {
+                    content.find("#ovrEmployeeId").val(row.employeeId);
+                    content.find("#ovrStatus").val(statusLabels[row.eligibilityStatus] || "Eligible");
+                    content.find("#ovrReason").val(reasonLabels[row.exclusionReason] || "None");
+                    content.find("#ovrFrom").val(row.effectiveFrom);
+                    content.find("#ovrTo").val(row.effectiveTo);
+                    content.find("#ovrActiveDays").val(row.activeDaysInPeriod);
+                    content.find("#ovrJustification").val(row.justification || "");
+                }
+            };
+
+            window.openBulkModal = function () {
+                const selected = grid.getSelectedRowsData().map(x => x.employeeId);
+                bulkPopup.show();
+                if (selected.length > 0) {
+                    bulkPopup.content().find("#bulkEmployeeIdsCsv").val(selected.join(", "));
+                }
+            };
+        })();
+    </script>
+}

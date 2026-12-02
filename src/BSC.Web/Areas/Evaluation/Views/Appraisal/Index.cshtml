@@ -1,0 +1,99 @@
+@model BSC.Web.Areas.Evaluation.Controllers.AppraisalIndexVm
+@{
+    ViewData["Title"] = "Performance Evaluations";
+    var orgUnits = ViewBag.OrgUnits as IReadOnlyList<BSC.Domain.Organization.OrgUnit> ?? [];
+    var periods = ViewBag.Periods as IReadOnlyList<BSC.Domain.Scorecard.ReportingPeriod> ?? [];
+}
+<div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+        <h1 style="margin:0;font-size:20px;">Performance Appraisals &amp; 20-70-10 Calibration</h1>
+        <form asp-action="Index" method="get" style="display:flex;gap:8px;align-items:center;">
+            <select name="reportingPeriodId" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+                <option value="">All Reporting Periods</option>
+                @foreach (var p in periods)
+                {
+                    <option value="@p.Id">@p.Code — @p.Name</option>
+                }
+            </select>
+            <button type="submit" style="padding:8px 12px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Filter</button>
+        </form>
+    </div>
+    <form asp-action="Evaluate" method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:14px;">
+        @Html.AntiForgeryToken()
+        <input type="text" name="EmployeeId" placeholder="Employee ID" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <select name="OrgUnitId" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+            @foreach (var u in orgUnits)
+            {
+                <option value="@u.Id">@u.Code — @u.Name</option>
+            }
+        </select>
+        <input type="text" name="CostCenter" placeholder="Cost Center" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <select name="ReportingPeriodId" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+            @foreach (var p in periods)
+            {
+                <option value="@p.Id">@p.Code — @p.Name</option>
+            }
+        </select>
+        <input type="number" step="0.01" name="KpiCompositePercent" placeholder="KPI Composite %" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="number" step="0.01" min="1" max="5" name="CompetencyScoreOutOf5" placeholder="Competency (1-5)" required style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <button type="submit" style="padding:8px 14px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Evaluate Employee</button>
+    </form>
+</div>
+
+<div class="card">
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+            <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                <th style="padding:8px;">Employee</th>
+                <th>Cost Center</th>
+                <th>KPI %</th>
+                <th>Competency</th>
+                <th>Final / 5.0</th>
+                <th>20-70-10 Bucket</th>
+                <th>Workflow</th>
+                <th>Governance Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var e in Model.Evaluations)
+            {
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:8px;"><strong>@e.EmployeeId</strong></td>
+                    <td>@e.CostCenter</td>
+                    <td>@e.KpiCompositePercent.ToString("F1")%</td>
+                    <td>@e.CompetencyScoreOutOf5.ToString("F2")</td>
+                    <td><strong>@e.FinalScoreOutOf5.ToString("F2")</strong></td>
+                    <td>
+                        <span class="badge @(e.Bucket207010 == BSC.Domain.Evaluation.PerformanceBucket207010.Top20 ? "badge-ok" : e.Bucket207010 == BSC.Domain.Evaluation.PerformanceBucket207010.Bottom10 ? "badge-off" : "badge-risk")">
+                            @e.Bucket207010
+                        </span>
+                    </td>
+                    <td>
+                        @e.WorkflowStatus
+                        @if (e.IsLockedApproved)
+                        {
+                            <span class="badge badge-ok" style="margin-left:4px;">Locked</span>
+                        }
+                    </td>
+                    <td style="display:flex;gap:6px;flex-wrap:wrap;padding:6px 0;">
+                        @if (!e.IsLockedApproved)
+                        {
+                            <form asp-action="ApproveSecondLine" method="post" style="display:inline;">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="EvaluationId" value="@e.Id" />
+                                <input type="hidden" name="CostCenter" value="@e.CostCenter" />
+                                <button type="submit" style="padding:4px 8px;background:#16a34a;color:#fff;border:none;border-radius:4px;cursor:pointer;">Approve &amp; Lock</button>
+                            </form>
+                        }
+                        <form asp-action="RevertByHr" method="post" style="display:inline-flex;gap:4px;">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="EvaluationId" value="@e.Id" />
+                            <input type="text" name="Reason" placeholder="HR revert reason" required style="padding:3px 6px;border:1px solid #cbd5e1;border-radius:4px;width:130px;font-size:12px;" />
+                            <button type="submit" style="padding:4px 8px;background:#dc2626;color:#fff;border:none;border-radius:4px;cursor:pointer;">HR Revert</button>
+                        </form>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>

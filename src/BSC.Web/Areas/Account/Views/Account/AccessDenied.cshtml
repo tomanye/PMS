@@ -1,0 +1,25 @@
+@inject BSC.Application.Abstractions.ICurrentUserContext CurrentUser
+@{
+    ViewData["Title"] = "Access Denied";
+}
+<div class="card" style="max-width:640px;">
+    <h2 style="color:#dc2626;margin-top:0;">Access Denied (403 Forbidden)</h2>
+    <p style="color:#334155;">
+        Your assigned roles or active acting delegation do not include permission to access this module or perform this action.
+    </p>
+    @if (CurrentUser.IsAuthenticated)
+    {
+        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin:14px 0;font-size:13px;">
+            <div><strong>Account:</strong> @CurrentUser.FullName (@CurrentUser.EmployeeId.Value)</div>
+            <div><strong>Roles:</strong> @(CurrentUser.Roles.Count > 0 ? string.Join(", ", CurrentUser.Roles) : "None")</div>
+            <div><strong>Persona:</strong> @CurrentUser.DashboardPersona</div>
+        </div>
+    }
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;">
+        <a class="bsc-btn bsc-btn-primary" asp-area="BSC" asp-controller="Dashboard" asp-action="Index">Return to Dashboard</a>
+        <form asp-area="Account" asp-controller="Account" asp-action="Logout" method="post" style="display:inline;">
+            @Html.AntiForgeryToken()
+            <button type="submit" class="bsc-btn bsc-btn-secondary">Sign In With Another Account</button>
+        </form>
+    </div>
+</div>

@@ -1,0 +1,230 @@
+@using System.Text.Json
+@using BSC.Shared
+@model BSC.Web.Areas.BSC.Controllers.PlanImportWorkspaceVm
+@{
+    ViewData["Title"] = L.T("NavPlanImport");
+    var previewJson = Model.Preview is not null
+        ? JsonSerializer.Serialize(Model.Preview.Rows, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        : "[]";
+    var batchesJson = JsonSerializer.Serialize(Model.Batches.Select(b => new
+    {
+        b.Id,
+        b.FileName,
+        b.SheetName,
+        b.ParsedRowCount,
+        b.ImportedObjectivesCount,
+        b.ImportedKpisCount,
+        b.ImportedInitiativesCount,
+        b.WarningCount,
+        b.ImportedBy,
+        b.CreationDateUtc
+    }), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="card">
+    <h1 style="margin:0 0 6px;font-size:20px;">@L.T("NavPlanImport") — Plan 2019 (EC 2017–2018)</h1>
+    <p style="margin:0;color:#64748b;font-size:13px;">
+        Import <code>Plan 2019 (2).xlsx</code> (sheet <code>"2019 plan"</code>), SpreadsheetML <code>.xls</code>, or UTF-8 CSV containing Amharic perspectives (ተገልጋይ 20%, ፋይናንስ 20%, የውስጥ አሰራር 40%, የሰው ሃብት 20%), baseline (መነሻ), Ethiopian quarters (ሐ/ነ/መ, ጥ/ሕ/ታ, ጥ/የ/መ, ሚ/ግ/ሰ), half-year &amp; annual targets, and responsible owners (ሸዋ, ሲሳይ, ማንያዘሃል, አምባዬ, ሽዋ ወይን, ሁሉም).
+    </p>
+</div>
+
+<div class="grid-4" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));">
+    <div class="card">
+        <h2 style="margin:0 0 10px;font-size:15px;">Step 1 — Validate &amp; Preview Excel/CSV Plan</h2>
+        <form asp-action="PreviewUpload" method="post" enctype="multipart/form-data" style="display:flex;flex-direction:column;gap:10px;">
+            @Html.AntiForgeryToken()
+            <div>
+                <label style="display:block;font-size:12px;color:#475569;margin-bottom:4px;">Excel / CSV File (max 15 MB)</label>
+                <input type="file" name="file" accept=".xlsx,.xls,.csv" required style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            </div>
+            <div>
+                <label style="display:block;font-size:12px;color:#475569;margin-bottom:4px;">Target Worksheet Name</label>
+                <input type="text" name="sheetName" value="2019 plan" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            </div>
+            <button type="submit" style="padding:8px 14px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Parse &amp; Preview Plan Rows</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <h2 style="margin:0 0 10px;font-size:15px;">Step 2 — Commit Plan 2019 Import into Cascadable BSC</h2>
+        <form asp-action="CommitImport" method="post" enctype="multipart/form-data" style="display:flex;flex-direction:column;gap:8px;">
+            @Html.AntiForgeryToken()
+            <input type="file" name="file" accept=".xlsx,.xls,.csv" required style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <select name="strategyMapId" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                    @foreach (var m in Model.StrategyMaps)
+                    {
+                        <option value="@m.Id">@m.MapCode — @m.Title</option>
+                    }
+                </select>
+                <select name="targetOrgUnitId" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;">
+                    @foreach (var u in Model.OrgUnits)
+                    {
+                        <option value="@u.Id">@u.Name (@u.HierarchyLevel)</option>
+                    }
+                </select>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <input type="text" name="sheetName" value="2019 plan" placeholder="Worksheet name" style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+                <input type="text" name="planYearLabel" value="2019 EC" placeholder="Ethiopian Year Label" style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            </div>
+            <button type="submit" style="padding:8px 14px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;">Commit Import to Database</button>
+        </form>
+    </div>
+</div>
+
+@if (Model.Preview is not null)
+{
+    <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+            <div>
+                <h2 style="margin:0;font-size:16px;">Parsed Preview: @Model.Preview.FileName (Sheet: @Model.Preview.DetectedSheetName)</h2>
+                <p style="margin:4px 0 0;font-size:12px;color:#475569;">
+                    Total Rows: <strong>@Model.Preview.TotalRows</strong> · Valid: <strong style="color:#16a34a;">@Model.Preview.ValidRows</strong> · Warnings: <strong style="color:@(Model.Preview.WarningRows > 0 ? "#d97706" : "#16a34a");">@Model.Preview.WarningRows</strong>
+                </p>
+            </div>
+        </div>
+        <div id="planPreviewGrid"></div>
+    </div>
+}
+
+<!-- Planning Cycles & Snapshot Versioning -->
+<div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+        <h2 style="margin:0;font-size:16px;">Planning Cycles &amp; Plan Version Snapshots (Preparation → Review → Approved → Published)</h2>
+    </div>
+
+    <form asp-action="CreateCycle" method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:16px;">
+        @Html.AntiForgeryToken()
+        <input type="text" name="cycleCode" placeholder="Code (e.g. PLAN-2020-EC)" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="titleAm" placeholder="የዕቅድ ርዕስ (አማርኛ)" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="titleEn" placeholder="English Title" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="text" name="ethiopianYearLabel" value="2019 EC" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="date" name="startDate" value="2025-07-08" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <input type="date" name="endDate" value="2026-07-07" required style="padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" name="isMultiYear" value="true" /> Multi-Year</label>
+        <button type="submit" style="padding:8px 12px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Create Cycle</button>
+    </form>
+
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+            <tr style="text-align:left;border-bottom:2px solid #e2e8f0;color:#475569;">
+                <th style="padding:8px;">Code</th>
+                <th>Title (አማርኛ / English)</th>
+                <th>EC Year</th>
+                <th>Version</th>
+                <th>Status</th>
+                <th>Actions (Create Snapshot)</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var c in Model.Cycles)
+            {
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                    <td style="padding:8px;" class="tabular"><strong>@c.CycleCode</strong></td>
+                    <td>
+                        <div style="font-weight:600;">@c.TitleAm</div>
+                        <div style="font-size:11px;color:#64748b;">@c.TitleEn (@L.FormatDate(c.StartDate) → @L.FormatDate(c.EndDate))</div>
+                    </td>
+                    <td class="tabular">@c.EthiopianYearLabel</td>
+                    <td class="tabular">v@(c.CurrentVersionNumber) (@c.VersionCount snapshots)</td>
+                    <td>
+                        <span class="badge @(c.WorkflowStatus == PlanWorkflowStatus.Published ? "badge-ok" : "badge-good")">@c.WorkflowStatus</span>
+                    </td>
+                    <td>
+                        <form asp-action="TransitionWorkflow" method="post" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="planningCycleId" value="@c.Id" />
+                            <select name="targetStatus" style="padding:4px 6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;">
+                                @foreach (var st in Enum.GetValues<PlanWorkflowStatus>())
+                                {
+                                    <option value="@st" selected="@(c.WorkflowStatus == st)">@st</option>
+                                }
+                            </select>
+                            <input type="text" name="changeNote" placeholder="Snapshot note" style="padding:4px 6px;border:1px solid #cbd5e1;border-radius:4px;font-size:12px;width:130px;" />
+                            <button type="submit" style="padding:4px 10px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;">Transition</button>
+                        </form>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+<!-- Import History -->
+<div class="card">
+    <h2 style="margin:0 0 10px;font-size:16px;">Import Audit Batches</h2>
+    <div id="importBatchesGrid"></div>
+</div>
+
+@section Scripts {
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script>
+        (function () {
+            const previewRows = @Html.Raw(previewJson);
+            const batches = @Html.Raw(batchesJson);
+
+            if (previewRows.length > 0) {
+                $("#planPreviewGrid").dxDataGrid({
+                    dataSource: previewRows,
+                    keyExpr: "rowNumber",
+                    showBorders: true,
+                    rowAlternationEnabled: true,
+                    columnAutoWidth: true,
+                    searchPanel: { visible: true },
+                    paging: { pageSize: 15 },
+                    columns: [
+                        { dataField: "rowNumber", caption: "#", width: 55 },
+                        { dataField: "perspectiveLabelAm", caption: "ዕይታ (Perspective)" },
+                        { dataField: "objectiveTitleAm", caption: "ስትራቴጂክ ዓላማ (Objective)" },
+                        { dataField: "initiativeTitleAm", caption: "ተግባራት (Initiative)" },
+                        { dataField: "kpiTitleAm", caption: "መለኪያ (KPI)" },
+                        { dataField: "weightPercent", caption: "ክብደት %", width: 85 },
+                        { dataField: "baselineValue", caption: "መነሻ", width: 80 },
+                        { dataField: "q1Target", caption: "ሐ/ነ/መ (Q1)", width: 90 },
+                        { dataField: "q2Target", caption: "ጥ/ሕ/ታ (Q2)", width: 90 },
+                        { dataField: "q3Target", caption: "ጥ/የ/መ (Q3)", width: 90 },
+                        { dataField: "q4Target", caption: "ሚ/ግ/ሰ (Q4)", width: 90 },
+                        { dataField: "halfYearCumulativeTarget", caption: "6-Month", width: 85 },
+                        { dataField: "annualTarget", caption: "ዓመታዊ", width: 85 },
+                        { dataField: "responsibleOwnerName", caption: "ፈጻሚ (Owner)" },
+                        {
+                            caption: "Validation",
+                            cellTemplate: function (el, opts) {
+                                const d = opts.data;
+                                $("<span>")
+                                    .addClass(d.hasWarning ? "badge badge-risk" : "badge badge-ok")
+                                    .text(d.hasWarning ? (d.warningMessage || "Warning") : "Valid")
+                                    .appendTo(el);
+                            }
+                        }
+                    ]
+                });
+            }
+
+            $("#importBatchesGrid").dxDataGrid({
+                dataSource: batches,
+                keyExpr: "id",
+                showBorders: true,
+                columnAutoWidth: true,
+                columns: [
+                    { dataField: "id", caption: "Batch #", width: 80 },
+                    { dataField: "fileName", caption: "File Name" },
+                    { dataField: "sheetName", caption: "Sheet" },
+                    { dataField: "totalRows", caption: "Rows" },
+                    { dataField: "importedObjectivesCount", caption: "Objectives" },
+                    { dataField: "importedKpisCount", caption: "KPIs" },
+                    { dataField: "importedInitiativesCount", caption: "Initiatives" },
+                    { dataField: "warningCount", caption: "Warnings" },
+                    { dataField: "importedBy", caption: "Imported By" },
+                    { dataField: "importedAtUtc", caption: "Timestamp (UTC)", dataType: "datetime" }
+                ]
+            });
+        })();
+    </script>
+}

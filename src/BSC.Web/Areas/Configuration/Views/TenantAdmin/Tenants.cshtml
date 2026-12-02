@@ -1,0 +1,144 @@
+@using BSC.Shared
+@using BSC.Domain.Common
+@model IReadOnlyList<BSC.Domain.Governance.Tenant>
+@inject BSC.Web.Localization.IBscUiLocalizer L
+@inject BSC.Application.Abstractions.ICurrentUserContext CurrentUser
+@{
+    ViewData["Title"] = "Tenant Administration";
+    var jsonOpts = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+    var tenantsJson = System.Text.Json.JsonSerializer.Serialize(Model.Select(t => new
+    {
+        id = t.Id, code = t.TenantCode, name = t.Name, nameAm = t.NameAm, contact = t.PrimaryContactEmail,
+        hostDomain = t.HostDomain, defaultLanguage = t.DefaultLanguage, fiscalYear = t.DefaultFiscalYearLabel,
+        isDefault = t.IsDefault, isActive = t.Status == RecordStatus.Active
+    }), jsonOpts);
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+}
+
+<div class="bsc-page-header">
+    <div>
+        <h1 class="bsc-page-title">Tenant Administration</h1>
+        <p class="bsc-page-subtitle">Multi-tenancy (shared database, tenant-scoped master data): register tenants, map host domains for automatic resolution, and control status. Users inherit tenancy from their account claim; API clients may pass X-Tenant-Code.</p>
+    </div>
+    <div class="bsc-toolbar-actions">
+        <permission-guard require-permission="@BscPermissions.PlatformTenantsManage">
+            <button type="button" id="btnAddTenant" class="bsc-btn bsc-btn-primary">+ New Tenant</button>
+        </permission-guard>
+    </div>
+</div>
+
+<div class="bsc-grid-card">
+    <div class="bsc-filter-bar">
+        <h2 style="margin:0;font-size:16px;">Tenants (@Model.Count)</h2>
+        <button type="button" id="btnRefresh" class="bsc-btn bsc-btn-secondary">Refresh</button>
+    </div>
+    <div id="tenantsGrid"></div>
+</div>
+
+<div id="tenantPopup"></div>
+
+@section Scripts {
+    <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+    <script>
+        (function () {
+            const urls = {
+                list: '@Url.Action("TenantsJson", "TenantAdmin", new { area = "Configuration" })',
+                save: '@Url.Action("SaveTenantJson", "TenantAdmin", new { area = "Configuration" })',
+                update: '@Url.Action("UpdateTenantJson", "TenantAdmin", new { area = "Configuration" })',
+                archive: '@Url.Action("ArchiveTenantJson", "TenantAdmin", new { area = "Configuration" })',
+                restore: '@Url.Action("RestoreTenantJson", "TenantAdmin", new { area = "Configuration" })'
+            };
+            const tenants = @Html.Raw(tenantsJson);
+            const grid = $("#tenantsGrid").dxDataGrid({
+                dataSource: tenants,
+                showBorders: true, rowAlternationEnabled: true, columnAutoWidth: true, paging: { pageSize: 10 },
+                columns: [
+                    { dataField: "code", caption: "Code", width: 110, sortOrder: "asc" },
+                    { dataField: "name", caption: "Tenant" },
+                    { dataField: "hostDomain", caption: "Host Domain" },
+                    { dataField: "defaultLanguage", caption: "Language", width: 90 },
+                    { dataField: "fiscalYear", caption: "FY", width: 100 },
+                    { dataField: "isDefault", caption: "Default", width: 80, cellTemplate: (el, o) => el.append(o.value ? "★" : "") },
+                    { dataField: "isActive", caption: "Status", width: 90, cellTemplate: (el, o) => el.append(o.value ? "Active" : "Archived") },
+                    {
+                        caption: "", width: 190, allowFiltering: false,
+                        cellTemplate: function (el, o) {
+                            const d = o.data;
+                            const buttons = [];
+                            if (d.isActive) {
+                                buttons.push(
+                                    { text: "Edit", variant: "edit", permission: "@BscPermissions.PlatformTenantsManage", onClick: () => openTenantForm(d) },
+                                    { text: "Archive", variant: "danger", permission: "@BscPermissions.PlatformTenantsManage", onClick: async () => {
+                                        const res = await window.bscCrud.request(urls.archive + "?id=" + d.id, { method: "POST", uiAction: "Archive", uiEntity: "Tenant" });
+                                        if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                        window.bscCrud.notifySuccess(res.message); reload();
+                                    }});
+                            } else {
+                                buttons.push({ text: "Restore", variant: "secondary", permission: "@BscPermissions.PlatformTenantsManage", onClick: async () => {
+                                    const res = await window.bscCrud.request(urls.restore + "?id=" + d.id, { method: "POST", uiAction: "Restore", uiEntity: "Tenant" });
+                                    if (!res.ok) { window.bscCrud.notifyError(res.error); return; }
+                                    window.bscCrud.notifySuccess(res.message); reload();
+                                }});
+                            }
+                            window.bscCrud.createActionButtons(el, buttons);
+                        }
+                    }
+                ]
+            }).dxDataGrid("instance");
+
+            async function reload() {
+                const res = await window.bscCrud.request(urls.list, { method: "GET", showLoading: true });
+                if (!res.ok) { window.bscCrud.notifyError(res.error || "Load failed."); return; }
+                grid.option("dataSource", Array.isArray(res.data) ? res.data : []);
+            }
+            $("#btnRefresh").on("click", reload);
+
+            function openTenantForm(tenant) {
+                const isEdit = !!tenant;
+                const formData = tenant ? { id: tenant.id, name: tenant.name, nameAm: tenant.nameAm, primaryContactEmail: tenant.contact, hostDomain: tenant.hostDomain, defaultLanguage: tenant.defaultLanguage || "en", defaultFiscalYearLabel: tenant.fiscalYear || "2019 EC" }
+                    : { tenantCode: "", name: "", nameAm: "", primaryContactEmail: "", hostDomain: "", defaultLanguage: "en", defaultFiscalYearLabel: "2019 EC" };
+                const popup = $("#tenantPopup").dxPopup({
+                    title: isEdit ? "Edit Tenant" : "New Tenant", width: 520, height: "auto", visible: true, dragEnabled: false,
+                    contentTemplate: function () {
+                        const form = $("<div>").dxForm({
+                            formData: formData, colCount: 2,
+                            items: (isEdit ? [] : [{ dataField: "tenantCode", label: { text: "Tenant Code" }, editorOptions: { maxLength: 24 } }])
+                                .concat([
+                                    { dataField: "name", label: { text: "Tenant Name" }, colSpan: 2 },
+                                    { dataField: "nameAm", label: { text: "Name (Amharic)" } },
+                                    { dataField: "primaryContactEmail", label: { text: "Primary Contact" } },
+                                    { dataField: "hostDomain", label: { text: "Host Domain (e.g. addis.bsc.gov)" }, colSpan: 2 },
+                                    { dataField: "defaultLanguage", label: { text: "Language" }, editorType: "dxSelectBox", editorOptions: { dataSource: [{ id: "en", name: "English" }, { id: "am", name: "አማርኛ" }], valueExpr: "id", displayExpr: "name" } },
+                                    { dataField: "defaultFiscalYearLabel", label: { text: "Fiscal Year" } }
+                                ])
+                        });
+                        const btn = $("<div style='margin-top:12px;text-align:right;'>").dxButton({
+                            text: isEdit ? "Save" : "Register", type: "success",
+                            onClick: async function () {
+                                const f = form.dxForm("instance");
+                                if (!f.validate().isValid) return;
+                                const d = f.option("formData");
+                                const res = await window.bscCrud.request(isEdit ? urls.update : urls.save, {
+                                    method: "POST", uiAction: isEdit ? "Update" : "Create", uiEntity: "Tenant",
+                                    body: isEdit
+                                        ? { id: d.id, name: d.name, nameAm: d.nameAm || null, primaryContactEmail: d.primaryContactEmail || null, hostDomain: d.hostDomain || null, defaultLanguage: d.defaultLanguage, defaultFiscalYearLabel: d.defaultFiscalYearLabel }
+                                        : { tenantCode: d.tenantCode, name: d.name, nameAm: d.nameAm || null, primaryContactEmail: d.primaryContactEmail || null, hostDomain: d.hostDomain || null, defaultLanguage: d.defaultLanguage, defaultFiscalYearLabel: d.defaultFiscalYearLabel }
+                                });
+                                if (!res.ok) { window.bscCrud.notifyError(res.error || "Save failed."); return; }
+                                window.bscCrud.notifySuccess(res.message);
+                                $("#tenantPopup").dxPopup("instance").hide();
+                                await reload();
+                            }
+                        });
+                        return $("<div>").append(form, btn);
+                    }
+                }).dxPopup("instance");
+                popup.show();
+            }
+            $("#btnAddTenant").on("click", () => openTenantForm(null));
+        })();
+    </script>
+}

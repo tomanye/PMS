@@ -1,0 +1,443 @@
+@using System.Text.Json
+@using BSC.Application.Cascading
+@using BSC.Application.Scorecard
+@using BSC.Shared
+@inject BSC.Application.Abstractions.ICurrentUserContext CurrentUser
+@model StrategyMapDesignerDto?
+@{
+    ViewData["Title"] = L.T("NavStrategyDesigner");
+    var allMaps = ViewBag.AllMaps as IReadOnlyList<StrategyMapSummaryDto> ?? [];
+    var units = ViewBag.OrgUnits as IReadOnlyList<BSC.Domain.Organization.OrgUnit> ?? [];
+    var workspace = ViewBag.Workspace as DesignerWorkspaceDto;
+    var weights = ViewBag.PerspectiveWeights as IReadOnlyList<PerspectiveWeightDto> ?? [];
+    var gap = ViewBag.GapReport as StrategicGapReportDto;
+    var workspaceJson = JsonSerializer.Serialize(workspace, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    var unitsJson = JsonSerializer.Serialize(units.Select(u => new { u.Id, u.Code, u.Name, HierarchyLevel = (int)u.HierarchyLevel }), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    var perspectives = new[]
+    {
+        PerspectiveKind.Customer,
+        PerspectiveKind.Financial,
+        PerspectiveKind.InternalProcess,
+        PerspectiveKind.LearningAndGrowth
+    };
+}
+
+@section Styles {
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx.light.css" />
+    <link rel="stylesheet" href="https://cdn3.devexpress.com/jslib/26.1.3/css/dx-diagram.min.css" />
+    <style>
+        .designer-grid { display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; }
+        @@media (max-width: 1100px) { .designer-grid { grid-template-columns: 1fr; } }
+        .pool-item { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; margin-bottom: 6px; cursor: grab; font-size: 12px; }
+        .pool-item:hover { border-color: #2563eb; background: #eff6ff; }
+    </style>
+}
+
+<div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+    <div>
+        <h1 style="margin:0;font-size:20px;">@L.T("NavStrategyDesigner") (DevExpress TreeList &amp; Diagram)</h1>
+        <p style="margin:4px 0 0;color:#64748b;font-size:13px;">
+            Drag objectives across organizational levels (Organization → Directorate → Team → Individual), drag KPIs or Initiatives onto objectives, and inspect live alignment indicators.
+        </p>
+    </div>
+    <form method="get" style="display:flex;gap:8px;align-items:center;">
+        <select name="id" onchange="this.form.submit()" style="padding:8px;border:1px solid #cbd5e1;border-radius:6px;">
+            @foreach (var m in allMaps)
+            {
+                <option value="@m.Id" selected="@(Model?.Id == m.Id)">@m.MapCode — @m.Title</option>
+            }
+        </select>
+        <a asp-action="Index" style="padding:8px 12px;background:#475569;color:#fff;text-decoration:none;border-radius:6px;font-size:13px;">All Maps</a>
+    </form>
+</div>
+
+@if (Model is null || workspace is null)
+{
+    <div class="card">No Strategy Maps found. Create or import Plan 2019 first.</div>
+}
+else
+{
+    <div id="designerAntiForgery" style="display:none;">@Html.AntiForgeryToken()</div>
+
+    <!-- Configurable 4-Perspective Weights (20 / 20 / 40 / 20 default) -->
+    <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+            <h2 style="margin:0;font-size:15px;">4 Classical BSC Perspectives &amp; Weights (100% Balanced Governance)</h2>
+            @if (gap is not null)
+            {
+                <div style="font-size:12px;color:#475569;">
+                    Objectives: <strong>@gap.TotalObjectives</strong> · Unaligned: <strong style="color:@(gap.UnalignedObjectivesCount > 0 ? "#dc2626" : "#16a34a");">@gap.UnalignedObjectivesCount</strong> · Orphan KPIs: <strong>@gap.OrphanKpisCount</strong>
+                </div>
+            }
+        </div>
+        <form asp-action="UpdatePerspectiveWeights" method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;align-items:end;">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="StrategyMapId" value="@Model.Id" />
+            @{
+                decimal GetW(PerspectiveKind k) => weights.FirstOrDefault(w => w.Perspective == k)?.WeightPercent ?? BscBilingualCatalog.Perspectives[k].DefaultWeightPercent;
+            }
+            <div>
+                <label style="display:block;font-size:12px;color:#475569;margin-bottom:4px;">@L.Perspective(PerspectiveKind.Customer)</label>
+                <input type="number" step="0.5" name="CustomerWeight" value="@GetW(PerspectiveKind.Customer)" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            </div>
+            <div>
+                <label style="display:block;font-size:12px;color:#475569;margin-bottom:4px;">@L.Perspective(PerspectiveKind.Financial)</label>
+                <input type="number" step="0.5" name="FinancialWeight" value="@GetW(PerspectiveKind.Financial)" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            </div>
+            <div>
+                <label style="display:block;font-size:12px;color:#475569;margin-bottom:4px;">@L.Perspective(PerspectiveKind.InternalProcess)</label>
+                <input type="number" step="0.5" name="InternalProcessWeight" value="@GetW(PerspectiveKind.InternalProcess)" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            </div>
+            <div>
+                <label style="display:block;font-size:12px;color:#475569;margin-bottom:4px;">@L.Perspective(PerspectiveKind.LearningAndGrowth)</label>
+                <input type="number" step="0.5" name="LearningAndGrowthWeight" value="@GetW(PerspectiveKind.LearningAndGrowth)" style="width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;" />
+            </div>
+            @if (CurrentUser.HasPermission(BscPermissions.StrategyMapsUpdate))
+            {
+                <button type="submit" style="padding:8px 14px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Save Perspective Weights</button>
+            }
+        </form>
+    </div>
+
+    <!-- DevExpress TreeList (Drag Objectives Across Tiers) + Draggable KPI & Initiative Pools -->
+    <div class="designer-grid">
+        <div class="card" style="margin-bottom:0;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+                <div>
+                    <h2 style="margin:0;font-size:16px;">Interactive Hierarchy Tree (dxTreeList Drag-and-Drop)</h2>
+                    <span style="font-size:12px;color:#64748b;">Drag rows to reparent within same perspective · Drop KPIs/Initiatives onto any row</span>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    @if (CurrentUser.HasPermission(BscPermissions.ObjectivesCreate))
+                    {
+                        <button type="button" id="btnDesignerAddObjective" class="bsc-btn bsc-btn-primary" style="padding:6px 11px;font-size:12px;">+ New Objective</button>
+                    }
+                    @if (CurrentUser.HasPermission(BscPermissions.InitiativesCreate))
+                    {
+                        <button type="button" id="btnDesignerAddInitiative" class="bsc-btn bsc-btn-secondary" style="padding:6px 11px;font-size:12px;">+ New Initiative</button>
+                    }
+                </div>
+            </div>
+            <div id="bscDesignerTreeList"></div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:16px;">
+            <div class="card" style="margin-bottom:0;">
+                <h3 style="margin:0 0 8px;font-size:15px;">Draggable KPI Pool (Drag onto an Objective)</h3>
+                <div style="max-height:210px;overflow-y:auto;">
+                    @foreach (var k in workspace.UnassignedOrAllKpis)
+                    {
+                        <div class="pool-item dx-draggable-kpi" data-kpi-id="@k.Id">
+                            <strong>@k.Code</strong> — @(k.NameAm ?? k.Name)
+                            <div style="color:#64748b;font-size:11px;">@k.MeasurementType · @k.Polarity · Weight @k.WeightPercent% · Target @k.AnnualTargetValue</div>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <div class="card" style="margin-bottom:0;">
+                <h3 style="margin:0 0 8px;font-size:15px;">Draggable Initiatives Pool (Drag onto an Objective)</h3>
+                <div style="max-height:180px;overflow-y:auto;">
+                    @foreach (var ini in workspace.AllInitiatives)
+                    {
+                        <div class="pool-item dx-draggable-init" data-init-id="@ini.Id">
+                            <strong>@ini.Code</strong> — @(ini.TitleAm ?? ini.Title)
+                            <div style="color:#64748b;font-size:11px;">Owner: @(ini.ResponsibleOwnerName ?? "ሁሉም") · Progress: @ini.ProgressPercent%</div>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Visual DevExpress Diagram -->
+    <div class="card" style="margin-top:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <h2 style="margin:0;font-size:16px;">Visual Strategic Alignment Diagram (DevExpress Diagram)</h2>
+            <span style="font-size:12px;color:#64748b;">Parent-child cascading relationships &amp; 4-perspective swimlanes</span>
+        </div>
+        <div id="bscDiagram" style="height:460px;"></div>
+    </div>
+
+    <!-- Cascade Links Governance Table with Confirmation Dialog -->
+    <div class="card">
+        <h2 style="margin:0 0 10px;font-size:16px;">Active Cascading Links (Protected Delete Confirmation)</h2>
+        <div id="cascadeLinksGrid"></div>
+    </div>
+
+    @section Scripts {
+        <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+        <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx-diagram.min.js"></script>
+        <script src="https://cdn3.devexpress.com/jslib/26.1.3/js/dx.all.js"></script>
+        <script src="~/js/bsc-crud.js"></script>
+        <script src="~/js/bsc-strategy-popup.js"></script>
+        <script>
+            (function () {
+                const workspace = @Html.Raw(workspaceJson);
+                const orgUnits = @Html.Raw(unitsJson);
+                const allMaps = @Html.Raw(JsonSerializer.Serialize(allMaps.Select(m => new { id = m.Id, label = $"{m.MapCode} — {m.Title}" }), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+                const activeMapId = @(Model.Id);
+                const csrfToken = $("#designerAntiForgery input[name='__RequestVerificationToken']").val();
+                const canEditMap = window.bscCrud.can("@BscPermissions.StrategyMapsUpdate");
+                const canUnlink = window.bscCrud.can("@BscPermissions.StrategyMapsDelete");
+                const perspNames = { 1: "Financial", 2: "Customer", 3: "InternalProcess", 4: "LearningAndGrowth" };
+                const levelNames = { 1: "CEO", 2: "DeputyCEO", 3: "Executive", 4: "Directorate", 5: "Department", 6: "Team", 7: "Branch", 8: "Individual" };
+                const popupOrgUnits = orgUnits.map(u => ({ id: u.id, code: u.code, name: u.name, label: `${u.code} — ${u.name}`, hierarchyLevel: u.hierarchyLevel }));
+                const popupObjectives = (workspace.treeNodes || []).map(n => ({ id: n.id, label: `${n.code} — ${n.title}` }));
+
+                function notify(msg, isOk) {
+                    DevExpress.ui.notify({ message: msg, width: 380 }, isOk ? "success" : "error", 3200);
+                }
+
+                async function postJson(url, payload) {
+                    const resp = await fetch(url, {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            "RequestVerificationToken": csrfToken
+                        },
+                        body: JSON.stringify(payload)
+                    });
+                    return await resp.json();
+                }
+
+                const treeList = $("#bscDesignerTreeList").dxTreeList({
+                    dataSource: workspace.treeNodes,
+                    keyExpr: "id",
+                    parentIdExpr: "parentId",
+                    autoExpandAll: true,
+                    showBorders: true,
+                    rowAlternationEnabled: true,
+                    columnAutoWidth: true,
+                    rowDragging: {
+                        allowDropInsideItem: canEditMap,
+                        allowReordering: canEditMap,
+                        showDragIcons: canEditMap,
+                        onDragChange: function (e) {
+                            const visibleRows = e.component.getVisibleRows();
+                            const sourceRow = e.itemData;
+                            const targetRow = visibleRows[e.toIndex]?.data;
+                            if (!targetRow || sourceRow.id === targetRow.id) {
+                                e.cancel = true;
+                                return;
+                            }
+                            if (sourceRow.perspective !== targetRow.perspective) {
+                                e.cancel = true;
+                            }
+                        },
+                        onReorder: async function (e) {
+                            const visibleRows = e.component.getVisibleRows();
+                            const source = e.itemData;
+                            const target = visibleRows[e.toIndex]?.data;
+                            if (!target || source.id === target.id) return;
+
+                            const nextLevel = Math.min(8, Math.max(source.hierarchyLevel, target.hierarchyLevel + 1));
+                            const res = await postJson('@Url.Action("MoveObjectiveTier", "StrategyMaps", new { area = "BSC" })', {
+                                objectiveId: source.id,
+                                targetOrgUnitId: target.orgUnitId,
+                                targetLevel: nextLevel,
+                                newParentObjectiveId: target.id
+                            });
+                            if (!res.isSuccess) {
+                                notify(res.error || "Invalid move rejected by cascading rules.", false);
+                                return;
+                            }
+                            notify("Objective reparented cleanly.", true);
+                            location.reload();
+                        }
+                    },
+                    columns: [
+                        { dataField: "code", caption: "Code", width: 110 },
+                        {
+                            dataField: "title",
+                            caption: "Objective (Amharic / English)",
+                            cellTemplate: function (el, opts) {
+                                const d = opts.data;
+                                const am = d.titleAm ? `<div style="font-weight:600;">${$("<span/>").text(d.titleAm).html()}</div>` : "";
+                                const en = `<div style="font-size:11px;color:#475569;">${$("<span/>").text(d.title).html()}</div>`;
+                                $("<div>").attr("data-drop-obj-id", d.id).html(am + en).appendTo(el);
+                            }
+                        },
+                        {
+                            dataField: "perspective",
+                            caption: "Perspective",
+                            calculateCellValue: d => perspNames[d.perspective] || d.perspective
+                        },
+                        {
+                            dataField: "hierarchyLevel",
+                            caption: "Tier",
+                            calculateCellValue: d => levelNames[d.hierarchyLevel] || d.hierarchyLevel
+                        },
+                        { dataField: "weightPercent", caption: "Weight %", format: { type: "fixedPoint", precision: 1 }, width: 85 },
+                        {
+                            caption: "Alignment",
+                            width: 115,
+                            cellTemplate: function (el, opts) {
+                                const d = opts.data;
+                                const cls = d.isOrphaned ? "badge-off" : "badge-ok";
+                                const txt = d.isOrphaned ? "Orphaned" : "Aligned";
+                                $("<span>").addClass(`badge ${cls}`).text(txt).appendTo(el);
+                            }
+                        },
+                        {
+                            caption: "Actions",
+                            width: 145,
+                            allowSorting: false,
+                            cellTemplate: function (el, opts) {
+                                const d = opts.data;
+                                window.bscCrud.createActionButtons(el, [
+                                    {
+                                        text: "View",
+                                        variant: "view",
+                                        permission: "@BscPermissions.ObjectivesRead",
+                                        onClick: () => openDesignerObjectivePopup("view", d.id)
+                                    },
+                                    {
+                                        text: "Edit",
+                                        variant: "edit",
+                                        permission: "@BscPermissions.ObjectivesUpdate",
+                                        onClick: () => openDesignerObjectivePopup("edit", d.id)
+                                    }
+                                ]);
+                            }
+                        }
+                    ]
+                }).dxTreeList("instance");
+
+                function openDesignerObjectivePopup(mode, id) {
+                    window.bscStrategyPopup.open({
+                        entityType: "objective",
+                        mode: mode,
+                        recordId: id || undefined,
+                        initialData: mode === "create" ? { strategyMapId: activeMapId } : undefined,
+                        getUrl: id ? `@Url.Action("GetJson", "Objectives", new { area = "BSC" })?id=${id}` : null,
+                        saveUrl: mode === "create"
+                            ? "@Url.Action("CreateJson", "Objectives", new { area = "BSC" })"
+                            : "@Url.Action("UpdateJson", "Objectives", new { area = "BSC" })",
+                        editPermission: "@BscPermissions.ObjectivesUpdate",
+                        lookups: { maps: allMaps, orgUnits: popupOrgUnits },
+                        onSaved: () => location.reload()
+                    });
+                }
+
+                $("#btnDesignerAddObjective").on("click", () => openDesignerObjectivePopup("create"));
+                $("#btnDesignerAddInitiative").on("click", () => {
+                    window.bscStrategyPopup.open({
+                        entityType: "initiative",
+                        mode: "create",
+                        saveUrl: "@Url.Action("CreateJson", "Initiatives", new { area = "BSC" })",
+                        lookups: { objectives: popupObjectives },
+                        onSaved: () => location.reload()
+                    });
+                });
+
+                // Enable dragging KPIs & Initiatives onto any Objective row (requires StrategyMaps.Update)
+                if (canEditMap) {
+                    $(".dx-draggable-kpi").dxDraggable({
+                        group: "bscObjects",
+                        clone: true,
+                        onDragEnd: async function (e) {
+                            const targetEl = document.elementFromPoint(e.event.clientX, e.event.clientY);
+                            const host = targetEl?.closest("[data-drop-obj-id]");
+                            const objId = host?.getAttribute("data-drop-obj-id");
+                            const kpiId = $(e.element).data("kpi-id");
+                            if (!objId || !kpiId) return;
+                            const res = await postJson('@Url.Action("AssignKpiToObjective", "StrategyMaps", new { area = "BSC" })', {
+                                kpiId: Number(kpiId),
+                                targetObjectiveId: Number(objId)
+                            });
+                            notify(res.isSuccess ? "KPI assigned to Objective." : (res.error || "Assignment failed"), res.isSuccess);
+                            if (res.isSuccess) location.reload();
+                        }
+                    });
+
+                    $(".dx-draggable-init").dxDraggable({
+                        group: "bscObjects",
+                        clone: true,
+                        onDragEnd: async function (e) {
+                            const targetEl = document.elementFromPoint(e.event.clientX, e.event.clientY);
+                            const host = targetEl?.closest("[data-drop-obj-id]");
+                            const objId = host?.getAttribute("data-drop-obj-id");
+                            const initId = $(e.element).data("init-id");
+                            if (!objId || !initId) return;
+                            const res = await postJson('@Url.Action("AssignInitiativeToObjective", "StrategyMaps", new { area = "BSC" })', {
+                                initiativeId: Number(initId),
+                                targetObjectiveId: Number(objId)
+                            });
+                            notify(res.isSuccess ? "Initiative linked to Objective." : (res.error || "Assignment failed"), res.isSuccess);
+                            if (res.isSuccess) location.reload();
+                        }
+                    });
+                } else {
+                    $(".pool-item").css("cursor", "default");
+                }
+
+                // Render DevExpress Diagram from TreeNodes & CascadeLinks
+                const diagramNodes = workspace.treeNodes.map(n => ({
+                    id: String(n.id),
+                    text: `${n.code}\n${n.titleAm || n.title}\n(${levelNames[n.hierarchyLevel]} · ${n.weightPercent}%)`,
+                    type: "rectangle"
+                }));
+                const diagramEdges = workspace.cascadeLinks.map(l => ({
+                    id: `edge-${l.id}`,
+                    from: String(l.parentObjectiveId),
+                    to: String(l.childObjectiveId),
+                    text: `${l.contributionWeightPercent}%`
+                }));
+
+                $("#bscDiagram").dxDiagram({
+                    readOnly: true,
+                    nodes: {
+                        dataSource: new DevExpress.data.ArrayStore({ key: "id", data: diagramNodes }),
+                        keyExpr: "id",
+                        textExpr: "text",
+                        autoLayout: { type: "tree", orientation: "vertical" }
+                    },
+                    edges: {
+                        dataSource: new DevExpress.data.ArrayStore({ key: "id", data: diagramEdges }),
+                        keyExpr: "id",
+                        fromExpr: "from",
+                        toExpr: "to",
+                        textExpr: "text"
+                    }
+                });
+
+                $("#cascadeLinksGrid").dxDataGrid({
+                    dataSource: workspace.cascadeLinks,
+                    keyExpr: "id",
+                    showBorders: true,
+                    columnAutoWidth: true,
+                    columns: [
+                        { caption: "Perspective", calculateCellValue: d => perspNames[d.perspective] || d.perspective },
+                        { caption: "Parent Objective", calculateCellValue: d => `${d.parentCode} — ${d.parentTitle}` },
+                        { caption: "Child Objective", calculateCellValue: d => `${d.childCode} — ${d.childTitle}` },
+                        { dataField: "contributionWeightPercent", caption: "Contribution %" },
+                        {
+                            caption: "Actions",
+                            width: 110,
+                            visible: canUnlink,
+                            cellTemplate: function (el, opts) {
+                                window.bscCrud.createActionButtons(el, [
+                                    {
+                                        text: "Unlink",
+                                        variant: "danger",
+                                        permission: "@BscPermissions.StrategyMapsDelete",
+                                        onClick: function () {
+                                            DevExpress.ui.dialog.confirm("Are you sure you want to remove this parent-child cascading link?", "Confirm Destructive Action")
+                                                .done(async function (ok) {
+                                                    if (!ok) return;
+                                                    const res = await postJson('@Url.Action("DeleteCascadeLink", "StrategyMaps", new { area = "BSC" })', { linkId: opts.data.id });
+                                                    notify(res.isSuccess ? "Cascade link removed." : (res.error || "Failed"), res.isSuccess);
+                                                    if (res.isSuccess) location.reload();
+                                                });
+                                        }
+                                    }
+                                ]);
+                            }
+                        }
+                    ]
+                });
+            })();
+        </script>
+    }
+}
